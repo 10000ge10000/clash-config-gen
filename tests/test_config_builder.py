@@ -602,7 +602,7 @@ proxies:
             self.assertEqual("domain", providers[name]["behavior"])
             self.assertEqual(f"./ruleset/dustinwin/{name}.mrs", providers[name]["path"])
             self.assertTrue(providers[name]["url"].endswith(f"/ruleset/dustinwin/{name}.mrs"))
-        self.assertLess(index["googlefcm"], index["google-cn"])
+        self.assertLess(index["googlefcm"], index["google"])
         self.assertLess(index["scholar"], index["google"])
         self.assertEqual(
             "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-scholar-%21cn.mrs",
@@ -664,7 +664,9 @@ proxies:
 
         rules, providers = build_rules("dustinwin规则", [], {})
         self.assertIn("RULE-SET,google,Google", rules)
-        self.assertIn("RULE-SET,google-cn,Domestic", rules)
+        # Google 国内域名不再单独直连，交给完整 Google 列表。
+        self.assertFalse(any(rule.startswith("RULE-SET,google-cn,") for rule in rules))
+        self.assertNotIn("google-cn", providers)
         self.assertIn("RULE-SET,youtube,Youtube", rules)
         self.assertLess(rules.index("RULE-SET,youtube,Youtube"), rules.index("RULE-SET,google,Google"))
         self.assertEqual("classical", providers["google"]["behavior"])
@@ -755,8 +757,7 @@ proxies:
         self.assertIn("RULE-SET,apple-cn,Apple", rules)
         self.assertEqual("DIRECT", groups["Microsoft"]["proxies"][0])
         self.assertEqual("DIRECT", groups["Apple"]["proxies"][0])
-        # Google、Game 组还承接境外流量，保持代理；它们的国内集合改由 Domestic 承接。
-        self.assertIn("RULE-SET,google-cn,Domestic", rules)
+        # Game 组还承接境外流量，保持代理；它的国内集合改由 Domestic 承接。
         self.assertIn("RULE-SET,games-cn,Domestic", rules)
         self.assertEqual("Proxy", groups["Google"]["proxies"][0])
         self.assertEqual("DIRECT", groups["Domestic"]["proxies"][0])
@@ -770,7 +771,7 @@ proxies:
         self.assertLess(index["ai"], index["ads"])
         self.assertLess(index["youtube"], index["ads"])
         self.assertLess(index["youtube"], index["media"])
-        for earlier in ("ads", "microsoft-cn", "apple-cn", "google-cn", "games-cn"):
+        for earlier in ("ads", "microsoft-cn", "apple-cn", "games-cn"):
             self.assertLess(index[earlier], index["google"], earlier)
         self.assertLess(index["google"], index["games"])
         self.assertEqual("cnip", max(index, key=index.get))
@@ -955,7 +956,7 @@ proxies:
         )
         groups = {group["name"]: group for group in config["proxy-groups"]}
 
-        self.assertEqual("http://cp.cloudflare.com/generate_204", groups["Auto - UrlTest"]["url"])
+        self.assertEqual("https://www.gstatic.com/generate_204", groups["Auto - UrlTest"]["url"])
         self.assertEqual(60, groups["Auto - UrlTest"]["interval"])
         self.assertEqual(30, groups["Auto - UrlTest"]["tolerance"])
 
@@ -1092,7 +1093,7 @@ class AiExtraRulesetTest(unittest.TestCase):
         self.assertIn("RULE-SET,ai-extra,AI Suite", rules)
         self.assertGreater(domain_index, names.index("ai"))
         # 必须早于会抢走这些域名的名单：ads 拦截 Sift / Statsig，google、proxy 会把其余带到别的出口。
-        for broad in ("ads", "googlefcm", "google-cn", "google", "paypal", "tld-proxy", "gfw", "proxy", "cn"):
+        for broad in ("ads", "googlefcm", "google", "paypal", "tld-proxy", "gfw", "proxy", "cn"):
             self.assertLess(domain_index, names.index(broad), broad)
         # IP 兜底带 no-resolve，放在 IP 段区域、cnip 之前。
         self.assertIn("RULE-SET,ai-extra-ip,AI Suite,no-resolve", rules)
@@ -1102,6 +1103,44 @@ class AiExtraRulesetTest(unittest.TestCase):
         self.assertEqual(("domain", "yaml"), (providers["ai-extra"]["behavior"], providers["ai-extra"]["format"]))
         self.assertEqual(("ipcidr", "yaml"), (providers["ai-extra-ip"]["behavior"], providers["ai-extra-ip"]["format"]))
         self.assertEqual("./ruleset/dustinwin/ai-extra-ip.yaml", providers["ai-extra-ip"]["path"])
+
+
+class GamesIpRulesetTest(unittest.TestCase):
+    """内置 games-ip：主流外服游戏厂商自有网段走 Game 组，避免纯 IP UDP 对局掉进 MATCH。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from config_builder import BUILTIN_RULESET_DIR
+
+        path = BUILTIN_RULESET_DIR / DUSTINWIN_PROVIDERS_MAP["games-ip"]["file"]
+        cls.cidrs = yaml.safe_load(path.read_text(encoding="utf-8"))["payload"]
+
+    def test_payload_is_clean_and_valid(self):
+        import ipaddress
+
+        self.assertEqual(len(self.cidrs), len(set(self.cidrs)))
+        for cidr in self.cidrs:
+            ipaddress.ip_network(cidr)
+        for cloud_cidr in ("34.8.0.0/16", "1.1.1.0/24"):
+            self.assertNotIn(cloud_cidr, self.cidrs)
+
+    def test_covers_major_game_publishers(self):
+        import ipaddress
+
+        networks = [ipaddress.ip_network(cidr) for cidr in self.cidrs]
+        # Riot TW2 实测对局 IP、Valve/Steam、Blizzard、Take-Two/Rockstar (GTA)
+        for address in ("151.106.247.15", "162.254.193.1", "137.221.70.1", "192.81.241.1", "185.56.65.1"):
+            self.assertTrue(any(ipaddress.ip_address(address) in net for net in networks), address)
+
+    def test_rule_is_placed_and_targeted(self):
+        rules, providers = build_rules("dustinwin规则", [], {})
+        names = [rule.split(",")[1] for rule in rules if rule.startswith("RULE-SET,")]
+        self.assertIn("RULE-SET,games-ip,Game,no-resolve", rules)
+        ip_index = names.index("games-ip")
+        self.assertGreater(ip_index, names.index("privateip"))
+        self.assertLess(ip_index, names.index("cnip"))
+        self.assertEqual(("ipcidr", "yaml"), (providers["games-ip"]["behavior"], providers["games-ip"]["format"]))
+        self.assertEqual("./ruleset/dustinwin/games-ip.yaml", providers["games-ip"]["path"])
 
 
 class GameDownloadRulesetTest(unittest.TestCase):

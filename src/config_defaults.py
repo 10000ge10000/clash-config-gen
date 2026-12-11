@@ -27,7 +27,7 @@ def build_default_global_config() -> dict:
         # 性能与网络
         "keep_alive_interval": 15,
         "keep_alive_idle": 600,
-        "url_test_url": "http://cp.cloudflare.com/generate_204",
+        "url_test_url": "https://www.gstatic.com/generate_204",
         "url_test_interval": 60,
         "url_test_tolerance": 30,
         # 双协议回落：同一 VPS 的 UDP（HY2 等）与 TCP（AnyTLS 等）节点合成 fallback 组。

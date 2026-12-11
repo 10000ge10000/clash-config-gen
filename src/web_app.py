@@ -2639,7 +2639,7 @@ with st.sidebar:
         st.caption("写入 Auto - UrlTest 策略组，OpenClash、Nikki、Clash Verge、FlClash 会直接读取订阅 YAML 中的这些参数。")
         url_test_url = st.text_input(
             "测速地址",
-            value=st.session_state.global_config.get("url_test_url", "http://cp.cloudflare.com/generate_204"),
+            value=st.session_state.global_config.get("url_test_url", "https://www.gstatic.com/generate_204"),
             help="用于 url-test 连通性检测。推荐使用稳定、响应快的 204 地址。",
             key="gc_url_test_url",
         )
