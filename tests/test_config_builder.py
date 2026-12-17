@@ -1105,6 +1105,44 @@ class AiExtraRulesetTest(unittest.TestCase):
         self.assertEqual("./ruleset/dustinwin/ai-extra-ip.yaml", providers["ai-extra-ip"]["path"])
 
 
+class GamesIpRulesetTest(unittest.TestCase):
+    """内置 games-ip：主流外服游戏厂商自有网段走 Game 组，避免纯 IP UDP 对局掉进 MATCH。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from config_builder import BUILTIN_RULESET_DIR
+
+        path = BUILTIN_RULESET_DIR / DUSTINWIN_PROVIDERS_MAP["games-ip"]["file"]
+        cls.cidrs = yaml.safe_load(path.read_text(encoding="utf-8"))["payload"]
+
+    def test_payload_is_clean_and_valid(self):
+        import ipaddress
+
+        self.assertEqual(len(self.cidrs), len(set(self.cidrs)))
+        for cidr in self.cidrs:
+            ipaddress.ip_network(cidr)
+        for cloud_cidr in ("34.8.0.0/16", "1.1.1.0/24"):
+            self.assertNotIn(cloud_cidr, self.cidrs)
+
+    def test_covers_major_game_publishers(self):
+        import ipaddress
+
+        networks = [ipaddress.ip_network(cidr) for cidr in self.cidrs]
+        # Riot TW2 实测对局 IP、Valve/Steam、Blizzard、Take-Two/Rockstar (GTA)
+        for address in ("151.106.247.15", "162.254.193.1", "137.221.70.1", "192.81.241.1", "185.56.65.1"):
+            self.assertTrue(any(ipaddress.ip_address(address) in net for net in networks), address)
+
+    def test_rule_is_placed_and_targeted(self):
+        rules, providers = build_rules("dustinwin规则", [], {})
+        names = [rule.split(",")[1] for rule in rules if rule.startswith("RULE-SET,")]
+        self.assertIn("RULE-SET,games-ip,Game,no-resolve", rules)
+        ip_index = names.index("games-ip")
+        self.assertGreater(ip_index, names.index("privateip"))
+        self.assertLess(ip_index, names.index("cnip"))
+        self.assertEqual(("ipcidr", "yaml"), (providers["games-ip"]["behavior"], providers["games-ip"]["format"]))
+        self.assertEqual("./ruleset/dustinwin/games-ip.yaml", providers["games-ip"]["path"])
+
+
 class ApplePushDirectRuleTest(unittest.TestCase):
     """苹果推送 push.apple.com 固定直连，紧贴 apple-cn 之前。"""
 

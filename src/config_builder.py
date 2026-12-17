@@ -239,6 +239,8 @@ DUSTINWIN_PROVIDERS_MAP = {
     "privateip": {"file": "privateip.mrs", "behavior": "ipcidr", "format": "mrs", "target": "DIRECT", "no_resolve": True},
     # Anthropic 自有网段兜底；与域名名单分开，IP 规则带 no-resolve，不会让每个连接都去解析 DNS。
     "ai-extra-ip": _bundled_provider("ai-extra-ip.yaml", "ipcidr", "AI Suite", no_resolve=True),
+    # 外服游戏对局/联机纯 IP 兜底（Riot / Valve / Blizzard / Take-Two），避免纯 IP UDP 掉进 MATCH。
+    "games-ip": _bundled_provider("games-ip.yaml", "ipcidr", "Game", no_resolve=True),
     "telegramip": {"file": "telegramip.mrs", "behavior": "ipcidr", "format": "mrs", "target": "Telegram", "no_resolve": True},
     "netflixip": {"file": "netflixip.mrs", "behavior": "ipcidr", "format": "mrs", "target": "Netflix", "no_resolve": True},
     "mediaip": {"file": "mediaip.mrs", "behavior": "ipcidr", "format": "mrs", "target": "Global TV", "no_resolve": True},
@@ -253,7 +255,7 @@ DUSTINWIN_RULE_LABELS = {
     "apple-cn": "苹果国内域名", "google": "Google 服务", "games-cn": "游戏国内域名",
     "games": "游戏平台", "netflix": "Netflix", "disney": "Disney+", "max": "HBO Max", "primevideo": "Prime Video",
     "appletv": "Apple TV", "youtube": "YouTube", "tiktok": "TikTok", "bilibili": "哔哩哔哩", "spotify": "Spotify",
-    "media": "其他流媒体", "ai": "AI 服务", "ai-extra": "AI 补充（支付、风控、监控）", "ai-extra-ip": "AI 补充 IP 段", "networktest": "测速站点", "tld-proxy": "境外顶级域名",
+    "media": "其他流媒体", "ai": "AI 服务", "ai-extra": "AI 补充（支付、风控、监控）", "ai-extra-ip": "AI 补充 IP 段", "games-ip": "游戏服务器 IP", "networktest": "测速站点", "tld-proxy": "境外顶级域名",
     "gfw": "GFW 名单", "proxy": "代理域名", "cn": "国内域名", "privateip": "私有网络 IP", "cnip": "国内 IP",
     "telegramip": "Telegram IP", "netflixip": "Netflix IP", "mediaip": "流媒体 IP",
     "googlefcm": "Google 推送", "telegram": "Telegram", "discord": "Discord", "paypal": "PayPal",
