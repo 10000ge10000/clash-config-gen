@@ -1111,13 +1111,22 @@ class ApplePushDirectRuleTest(unittest.TestCase):
     def test_push_apple_is_direct_right_before_apple_cn(self):
         rules, _providers = build_rules("dustinwin规则", [], {})
         push = rules.index("DOMAIN-SUFFIX,push.apple.com,DIRECT")
-        self.assertEqual("RULE-SET,apple-cn,Apple", rules[push + 1])
+        self.assertEqual(["DST-PORT,5223,DIRECT", "RULE-SET,apple-cn,Apple"], rules[push + 1:push + 3])
         self.assertEqual(1, rules.count("DOMAIN-SUFFIX,push.apple.com,DIRECT"))
+        self.assertEqual(1, rules.count("DST-PORT,5223,DIRECT"))
+
+    def test_ntp_port_is_direct_before_broad_proxy_lists(self):
+        rules, _providers = build_rules("dustinwin规则", [], {})
+        ntp = rules.index("DST-PORT,123,DIRECT")
+        self.assertEqual("RULE-SET,applications,DIRECT", rules[ntp + 1])
+        for broad in ("RULE-SET,proxy,Proxy", "RULE-SET,gfw,Proxy", "RULE-SET,cnip,Domestic,no-resolve"):
+            if broad in rules:
+                self.assertLess(ntp, rules.index(broad), broad)
 
     def test_push_apple_stays_direct_when_apple_group_overridden(self):
         rules, _providers = build_rules("dustinwin规则", [], {}, {"apple-cn": "Proxy"})
         push = rules.index("DOMAIN-SUFFIX,push.apple.com,DIRECT")
-        self.assertEqual("RULE-SET,apple-cn,Proxy", rules[push + 1])
+        self.assertEqual(["DST-PORT,5223,DIRECT", "RULE-SET,apple-cn,Proxy"], rules[push + 1:push + 3])
 
 
 class GameDownloadRulesetTest(unittest.TestCase):

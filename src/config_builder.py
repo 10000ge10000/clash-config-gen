@@ -770,8 +770,11 @@ def _is_match_rule(rule: object) -> bool:
 
 # 紧贴在某个规则集之前生成的单条内置规则，目标写死，不受该规则集所属分组的选择影响。
 DUSTINWIN_INLINE_RULES_BEFORE: dict[str, list[str]] = {
+    # NTP 对时（UDP 123）走代理会增加抖动、丢包超时；各家时间服务器国内都可直连，按端口一并放行。
+    "applications": ["DST-PORT,123,DIRECT"],
     # APNs 推送是苹果设备的长连接，走代理会因节点切换断线、延迟到达；Apple 组可能被切到代理，这里固定直连。
-    "apple-cn": ["DOMAIN-SUFFIX,push.apple.com,DIRECT"],
+    # 设备经 IPv6 直连苹果网段时没有域名，嗅探器也不嗅探 5223，只能按端口兜住。
+    "apple-cn": ["DOMAIN-SUFFIX,push.apple.com,DIRECT", "DST-PORT,5223,DIRECT"],
 }
 
 
