@@ -1105,6 +1105,21 @@ class AiExtraRulesetTest(unittest.TestCase):
         self.assertEqual("./ruleset/dustinwin/ai-extra-ip.yaml", providers["ai-extra-ip"]["path"])
 
 
+class ApplePushDirectRuleTest(unittest.TestCase):
+    """苹果推送 push.apple.com 固定直连，紧贴 apple-cn 之前。"""
+
+    def test_push_apple_is_direct_right_before_apple_cn(self):
+        rules, _providers = build_rules("dustinwin规则", [], {})
+        push = rules.index("DOMAIN-SUFFIX,push.apple.com,DIRECT")
+        self.assertEqual("RULE-SET,apple-cn,Apple", rules[push + 1])
+        self.assertEqual(1, rules.count("DOMAIN-SUFFIX,push.apple.com,DIRECT"))
+
+    def test_push_apple_stays_direct_when_apple_group_overridden(self):
+        rules, _providers = build_rules("dustinwin规则", [], {}, {"apple-cn": "Proxy"})
+        push = rules.index("DOMAIN-SUFFIX,push.apple.com,DIRECT")
+        self.assertEqual("RULE-SET,apple-cn,Proxy", rules[push + 1])
+
+
 class GameDownloadRulesetTest(unittest.TestCase):
     """内置 game-download：游戏下载 CDN 一律直连。"""
 

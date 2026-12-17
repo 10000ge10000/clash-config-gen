@@ -768,6 +768,13 @@ def _is_match_rule(rule: object) -> bool:
     return str(rule).split(",", 1)[0].strip().upper() == "MATCH"
 
 
+# 紧贴在某个规则集之前生成的单条内置规则，目标写死，不受该规则集所属分组的选择影响。
+DUSTINWIN_INLINE_RULES_BEFORE: dict[str, list[str]] = {
+    # APNs 推送是苹果设备的长连接，走代理会因节点切换断线、延迟到达；Apple 组可能被切到代理，这里固定直连。
+    "apple-cn": ["DOMAIN-SUFFIX,push.apple.com,DIRECT"],
+}
+
+
 def build_rules(
     selected_rule_type: str,
     custom_rules: list[str],
@@ -799,6 +806,7 @@ def build_rules(
                 "interval": int(provider_config.get("interval") or interval),
             }
             suffix = ",no-resolve" if provider_config.get("no_resolve") else ""
+            rule_list.extend(DUSTINWIN_INLINE_RULES_BEFORE.get(name, []))
             rule_list.append(f"RULE-SET,{name},{target}{suffix}")
         rule_list.append("MATCH,Others")
     elif is_no_base_rule_type(selected_rule_type):
