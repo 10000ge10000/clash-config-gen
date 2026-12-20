@@ -639,11 +639,13 @@ proxies:
             "RULE-SET,spotify,Spotify",
             "RULE-SET,bilibili,Bilibili",
             "RULE-SET,media,Global TV",
-            "RULE-SET,mediaip,Global TV,no-resolve",
         }
 
         for expected_rule in expected_rules:
             self.assertIn(expected_rule, rules)
+        # DustinWin 上游已于 2026-12-01 移除 mediaip，避免继续下发陈旧缓存或触发 404。
+        self.assertFalse(any(rule.startswith("RULE-SET,mediaip,") for rule in rules))
+        self.assertNotIn("mediaip", _providers)
 
     def test_google_policy_group_and_provider_are_generated(self):
         """Google 请求应进入独立策略组，YouTube 保持独立策略组。"""
@@ -736,7 +738,6 @@ proxies:
         for expected_rule in [
             "RULE-SET,telegramip,Telegram,no-resolve",
             "RULE-SET,netflixip,Netflix,no-resolve",
-            "RULE-SET,mediaip,Global TV,no-resolve",
         ]:
             self.assertLess(rules.index(expected_rule), cnip_index, expected_rule)
 

@@ -315,7 +315,7 @@ DRY_RUN=1 /opt/clash-config-gen/deploy/oracle-1/auto-update-mihomo.sh
 | `max.mrs` | `HBO Max` |
 | `spotify.mrs` | `Spotify` |
 | `bilibili.mrs` | `Bilibili` |
-| `media.mrs`、`mediaip.mrs` | `Global TV` |
+| `media.mrs` | `Global TV` |
 | `cn.mrs`、`cnip.mrs` | `Domestic` |
 | `telegramip.mrs` | `Telegram` |
 | `ads.mrs` | `AdBlock` |

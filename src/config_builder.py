@@ -241,7 +241,6 @@ DUSTINWIN_PROVIDERS_MAP = {
     "games-ip": _bundled_provider("games-ip.yaml", "ipcidr", "Game", no_resolve=True),
     "telegramip": {"file": "telegramip.mrs", "behavior": "ipcidr", "format": "mrs", "target": "Telegram", "no_resolve": True},
     "netflixip": {"file": "netflixip.mrs", "behavior": "ipcidr", "format": "mrs", "target": "Netflix", "no_resolve": True},
-    "mediaip": {"file": "mediaip.mrs", "behavior": "ipcidr", "format": "mrs", "target": "Global TV", "no_resolve": True},
     "cnip": {"file": "cnip.mrs", "behavior": "ipcidr", "format": "mrs", "target": "Domestic", "no_resolve": True},
 }
 
@@ -255,7 +254,7 @@ DUSTINWIN_RULE_LABELS = {
     "appletv": "Apple TV", "youtube": "YouTube", "tiktok": "TikTok", "bilibili": "哔哩哔哩", "spotify": "Spotify",
     "media": "其他流媒体", "ai": "AI 服务", "ai-extra": "AI 补充（支付、风控、监控）", "ai-extra-ip": "AI 补充 IP 段", "games-ip": "游戏服务器 IP", "networktest": "测速站点", "tld-proxy": "境外顶级域名",
     "gfw": "GFW 名单", "proxy": "代理域名", "cn": "国内域名", "privateip": "私有网络 IP", "cnip": "国内 IP",
-    "telegramip": "Telegram IP", "netflixip": "Netflix IP", "mediaip": "流媒体 IP",
+    "telegramip": "Telegram IP", "netflixip": "Netflix IP",
     "googlefcm": "Google 推送", "telegram": "Telegram", "discord": "Discord", "paypal": "PayPal",
     "crypto": "加密货币", "scholar": "学术站点", "mihoyo": "米哈游", "abema": "AbemaTV",
     "bahamut": "巴哈姆特动画疯", "dazn": "DAZN", "discoveryplus": "Discovery+", "pornhub": "Pornhub",
