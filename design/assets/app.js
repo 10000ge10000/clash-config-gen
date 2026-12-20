@@ -2607,6 +2607,23 @@
       anytls_ech_config: value["ech-opts"] && value["ech-opts"].config || "",
       anytls_ech_query_server_name: value["ech-opts"] && value["ech-opts"]["query-server-name"] || ""
     });
+    if (type === "trusttunnel") Object.assign(fields, {
+      trusttunnel_username: value.username || "",
+      trusttunnel_password: value.password || "",
+      trusttunnel_sni: value.sni || "",
+      trusttunnel_fp: value["client-fingerprint"] || "none",
+      trusttunnel_skip_cert_verify: Boolean(value["skip-cert-verify"]),
+      trusttunnel_name_cert_verify: value["name-cert-verify"] || "",
+      trusttunnel_quic: Boolean(value.quic),
+      trusttunnel_alpn: Array.isArray(value.alpn) ? value.alpn.join(",") : (value.alpn || "none"),
+      trusttunnel_congestion: value["congestion-controller"] || "bbr",
+      trusttunnel_bbr_profile: value["bbr-profile"] || "standard",
+      trusttunnel_health_check: Boolean(value["health-check"]),
+      trusttunnel_max_connections: value["max-connections"] === undefined || value["max-connections"] === null ? "" : value["max-connections"],
+      trusttunnel_min_streams: value["min-streams"] === undefined || value["min-streams"] === null ? "" : value["min-streams"],
+      trusttunnel_max_streams: value["max-streams"] === undefined || value["max-streams"] === null ? "" : value["max-streams"],
+      trusttunnel_ip_version: value["ip-version"] || "默认"
+    });
     if (type === "tuic") Object.assign(fields, {
       tuic_uuid: value.uuid || "",
       tuic_password: value.password || "",
@@ -2952,19 +2969,25 @@
   // 表单提交了对应控件而构建结果里没有该键，表示用户清空或关闭了它，合并时必须删除原值。
   var FORM_OPTIONAL_KEYS = {
     "dialer-proxy": ["use_dialer_proxy"],
-    "ip-version": ["ss_ip_version", "vless_ip_version", "ip_version", "trojan_ip_version", "anytls_ip_version", "tuic_ip_version", "hy2_ip_version"],
-    "sni": ["hy2_sni", "anytls_sni", "tuic_sni"],
+    "ip-version": ["ss_ip_version", "vless_ip_version", "ip_version", "trojan_ip_version", "anytls_ip_version", "trusttunnel_ip_version", "tuic_ip_version", "hy2_ip_version"],
+    "sni": ["hy2_sni", "anytls_sni", "trusttunnel_sni", "tuic_sni"],
     "obfs": ["hy2_obfs_type"],
     "obfs-password": ["hy2_obfs_type"],
     "ports": ["enable_port_hopping"],
-    "client-fingerprint": ["hy2_fingerprint"],
+    "client-fingerprint": ["hy2_fingerprint", "trusttunnel_fp"],
+    "name-cert-verify": ["trusttunnel_name_cert_verify"],
+    "congestion-controller": ["trusttunnel_quic"],
+    "bbr-profile": ["trusttunnel_quic"],
+    "max-connections": ["trusttunnel_max_connections"],
+    "min-streams": ["trusttunnel_min_streams"],
+    "max-streams": ["trusttunnel_max_streams"],
     "ip": ["tuic_server_ip"],
     "servername": ["vless_servername"],
     "flow": ["vless_flow"],
     "packet-encoding": ["vless_packet_encoding"],
     "protocol-param": ["ssr_protocol_param"],
     "obfs-param": ["ssr_obfs_param"],
-    "alpn": ["anytls_alpn", "vless_alpn"]
+    "alpn": ["anytls_alpn", "trusttunnel_alpn", "vless_alpn"]
   };
   // 传输容器内的可选子键（路径）：容器仍在但子键缺失，表示用户清空了对应输入框。
   // ws 只删 headers.Host，保留订阅里可能带的其他请求头。

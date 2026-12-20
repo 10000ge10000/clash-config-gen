@@ -13,7 +13,7 @@ import uuid
 from normalizer import parse_strict_port
 
 
-NODE_TYPES = ("ss", "ssr", "vmess", "trojan", "vless", "hysteria2", "tuic", "anytls")
+NODE_TYPES = ("ss", "ssr", "vmess", "trojan", "vless", "hysteria2", "tuic", "anytls", "trusttunnel")
 
 IP_VERSION_OPTIONS = ["默认", "dual", "ipv4", "ipv4-prefer", "ipv6", "ipv6-prefer"]
 FINGERPRINT_OPTIONS = ["chrome", "firefox", "safari", "edge", "ios", "android", "random", "none"]
@@ -61,6 +61,8 @@ HY2_OBFS_OPTIONS = ["none", "salamander"]
 PACKET_ENCODING_OPTIONS = ["", "xudp", "packetaddr"]
 SMUX_PROTOCOL_OPTIONS = ["h2mux", "yamux", "smux"]
 ANYTLS_ALPN_OPTIONS = ["h2,http/1.1", "h2", "http/1.1", "none"]
+TRUSTTUNNEL_ALPN_OPTIONS = ["h2", "h3", "h2,h3", "none"]
+TRUSTTUNNEL_BBR_PROFILE_OPTIONS = ["standard", "conservative", "aggressive"]
 
 _MISSING = object()
 
@@ -183,6 +185,20 @@ def _int_field(
     if maximum is not None and value > maximum:
         raise ValueError(f"{label}必须不大于 {maximum}")
     return value
+
+
+def _optional_int_field(
+    fields: dict,
+    key: str,
+    label: str,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int | None:
+    raw = _raw_field(fields, key)
+    if raw is _MISSING or raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    return _int_field(fields, key, label, minimum=minimum, maximum=maximum)
 
 
 def _ip_version_field_value(fields: dict, key: str) -> str:
@@ -622,6 +638,62 @@ def build_manual_node(node_type: str, fields: dict) -> dict:
             if anytls_ech_query_server_name.strip():
                 manual_node["ech-opts"]["query-server-name"] = anytls_ech_query_server_name.strip()
 
+    elif node_type == "trusttunnel":
+        tt_username = _required_text(f, "trusttunnel_username", "用户名")
+        tt_password = _required_text(f, "trusttunnel_password", "密码")
+        tt_sni = _str(f.get("trusttunnel_sni")).strip()
+        tt_skip_cert_verify = _bool(f.get("trusttunnel_skip_cert_verify", True))
+        tt_name_cert_verify = _str(f.get("trusttunnel_name_cert_verify")).strip()
+        tt_fp = _enum_field(f, "trusttunnel_fp", "TrustTunnel 客户端指纹", FINGERPRINT_OPTIONS, default="chrome")
+        tt_quic = _bool(f.get("trusttunnel_quic"))
+        tt_alpn = _enum_field(f, "trusttunnel_alpn", "TrustTunnel ALPN", TRUSTTUNNEL_ALPN_OPTIONS, default="h3" if tt_quic else "h2")
+        tt_health_check = _bool(f.get("trusttunnel_health_check", True))
+        tt_congestion = _enum_field(
+            f, "trusttunnel_congestion", "TrustTunnel 拥塞控制", TUIC_CONGESTION_OPTIONS, default="bbr"
+        )
+        tt_bbr_profile = _enum_field(
+            f, "trusttunnel_bbr_profile", "TrustTunnel BBR 档位", TRUSTTUNNEL_BBR_PROFILE_OPTIONS, default="standard"
+        )
+        tt_max_connections = _optional_int_field(f, "trusttunnel_max_connections", "TrustTunnel max-connections", minimum=1)
+        tt_min_streams = _optional_int_field(f, "trusttunnel_min_streams", "TrustTunnel min-streams", minimum=0)
+        tt_max_streams = _optional_int_field(f, "trusttunnel_max_streams", "TrustTunnel max-streams", minimum=0)
+        tt_ip_version = _ip_version_field_value(f, "trusttunnel_ip_version")
+
+        alpn_items = [] if tt_alpn == "none" else [item.strip() for item in tt_alpn.split(",") if item.strip()]
+        if tt_quic and "h3" not in alpn_items:
+            raise ValueError("TrustTunnel 开启 QUIC 时 ALPN 必须包含 h3")
+        if tt_max_streams is not None and tt_max_streams > 0 and (
+            tt_max_connections is not None or tt_min_streams is not None
+        ):
+            raise ValueError("TrustTunnel 的 max-streams 与 max-connections / min-streams 互斥")
+
+        manual_node["username"] = tt_username
+        manual_node["password"] = tt_password
+        manual_node["udp"] = node_udp
+        manual_node["health-check"] = tt_health_check
+        manual_node["skip-cert-verify"] = tt_skip_cert_verify
+        if tt_sni:
+            manual_node["sni"] = tt_sni
+        if tt_name_cert_verify:
+            manual_node["name-cert-verify"] = tt_name_cert_verify
+        if alpn_items:
+            manual_node["alpn"] = alpn_items
+        if tt_fp != "none":
+            manual_node["client-fingerprint"] = tt_fp
+        if tt_quic:
+            manual_node["quic"] = True
+            manual_node["congestion-controller"] = tt_congestion
+            if tt_congestion == "bbr":
+                manual_node["bbr-profile"] = tt_bbr_profile
+        if tt_max_connections is not None:
+            manual_node["max-connections"] = tt_max_connections
+        if tt_min_streams is not None:
+            manual_node["min-streams"] = tt_min_streams
+        if tt_max_streams is not None:
+            manual_node["max-streams"] = tt_max_streams
+        if tt_ip_version != "默认":
+            manual_node["ip-version"] = tt_ip_version
+
     if common_ip_version != "默认" and "ip-version" not in manual_node:
         manual_node["ip-version"] = common_ip_version
     if enable_smux:
@@ -816,6 +888,29 @@ NODE_FORM_SCHEMA = {
         _f("anytls_ech_enabled", "启用 ECH", "checkbox"),
         _f("anytls_ech_config", "ECH config", "textarea", visible={"key": "anytls_ech_enabled", "equals": True}),
         _f("anytls_ech_query_server_name", "ECH query-server-name", visible={"key": "anytls_ech_enabled", "equals": True}),
+    ] + _dialer_fields(),
+    "trusttunnel": _common_fields("trusttunnel") + [
+        _f("trusttunnel_username", "用户名", required=True),
+        _f("trusttunnel_password", "密码", "password", required=True),
+        _f("trusttunnel_sni", "SNI", default="www.bing.com"),
+        _f("trusttunnel_fp", "客户端指纹", "select", default="chrome", options=FINGERPRINT_OPTIONS),
+        _f("trusttunnel_skip_cert_verify", "跳过证书验证", "checkbox", default=True),
+        _f("trusttunnel_name_cert_verify", "证书主机名校验 (name-cert-verify)"),
+        _f("trusttunnel_quic", "启用 QUIC (H3)", "checkbox", default=False),
+        _f("trusttunnel_alpn", "ALPN", "select", default="h2", options=TRUSTTUNNEL_ALPN_OPTIONS,
+           help_="启用 QUIC 时 ALPN 必须包含 h3"),
+        _f("trusttunnel_congestion", "拥塞控制", "select", default="bbr", options=TUIC_CONGESTION_OPTIONS,
+           visible={"key": "trusttunnel_quic", "equals": True}),
+        _f("trusttunnel_bbr_profile", "BBR 档位", "select", default="standard", options=TRUSTTUNNEL_BBR_PROFILE_OPTIONS,
+           visible={"key": "trusttunnel_quic", "equals": True}),
+        _f("trusttunnel_health_check", "启用健康检查", "checkbox", default=True),
+        _f("trusttunnel_max_connections", "max-connections", "number", minimum=1,
+           help_="留空不限制；与大于 0 的 max-streams 互斥"),
+        _f("trusttunnel_min_streams", "min-streams", "number", minimum=0,
+           help_="留空不限制；与大于 0 的 max-streams 互斥"),
+        _f("trusttunnel_max_streams", "max-streams", "number", minimum=0,
+           help_="留空不限制；大于 0 时与 max-connections / min-streams 互斥"),
+        _ip_version_field("trusttunnel_ip_version"),
     ] + _dialer_fields(),
     "tuic": _common_fields("tuic") + [
         _f("tuic_uuid", "UUID", required=True),

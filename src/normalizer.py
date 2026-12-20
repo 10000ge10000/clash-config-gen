@@ -34,6 +34,7 @@ PROTOCOL_REQUIRED_FIELDS = {
     "hysteria2": {"name", "type", "server", "port", "password"},
     "tuic": {"name", "type", "server", "port", "uuid", "password"},
     "anytls": {"name", "type", "server", "port", "password"},
+    "trusttunnel": {"name", "type", "server", "port", "username", "password"},
     "wireguard": {"name", "type", "server", "port", "ip", "private-key", "public-key"},
 }
 
@@ -335,4 +336,26 @@ def validate_proxy_fields(proxy: dict[str, Any]) -> list[str]:
             parse_strict_port(proxy.get("port"))
         except ValueError as exc:
             errors.append(str(exc))
+
+    if proxy_type == "trusttunnel":
+        if _normalize_bool_value(proxy.get("quic")) is True:
+            raw_alpn = proxy.get("alpn")
+            if isinstance(raw_alpn, str):
+                alpn_values = [item.strip().lower() for item in raw_alpn.split(",") if item.strip()]
+            elif isinstance(raw_alpn, (list, tuple)):
+                alpn_values = [str(item).strip().lower() for item in raw_alpn if str(item).strip()]
+            else:
+                alpn_values = []
+            if "h3" not in alpn_values:
+                errors.append("TrustTunnel 开启 QUIC 时 alpn 必须包含 h3")
+        raw_max_streams = proxy.get("max-streams")
+        try:
+            max_streams = int(raw_max_streams) if raw_max_streams not in (None, "") and not isinstance(raw_max_streams, bool) else 0
+        except (TypeError, ValueError):
+            max_streams = 0
+        if max_streams > 0 and (
+            proxy.get("max-connections") not in (None, "")
+            or proxy.get("min-streams") not in (None, "")
+        ):
+            errors.append("TrustTunnel 的 max-streams 与 max-connections / min-streams 互斥")
     return errors
