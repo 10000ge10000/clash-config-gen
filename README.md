@@ -308,7 +308,7 @@ DRY_RUN=1 /opt/clash-config-gen/deploy/oracle-1/auto-update-mihomo.sh
 | DustinWin 规则集 | 默认目标策略 |
 | --- | --- |
 | `ai.mrs` | `AI Suite` |
-| `google.list` | `Google` |
+| `google.mrs`（MetaCubeX meta-rules-dat） | `Google` |
 | `youtube.mrs` | `Youtube` |
 | `netflix.mrs`、`netflixip.mrs` | `Netflix` |
 | `disney.mrs` | `Disney Plus` |

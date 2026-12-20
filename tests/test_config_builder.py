@@ -8,8 +8,7 @@ from config_builder import (
     DUSTINWIN_PROVIDERS_MAP,
     DEFAULT_RULE_TYPE,
     DUSTINWIN_RULESET_INTERVAL,
-    GOOGLE_RULESET_FILE,
-    GOOGLE_RULESET_URL,
+    META_RULESET_BASE_URL,
     SUBSCRIPTION_GENERATOR,
     SUBSCRIPTION_GITHUB_URL,
     SUBSCRIPTION_PROJECT,
@@ -669,10 +668,10 @@ proxies:
         self.assertNotIn("google-cn", providers)
         self.assertIn("RULE-SET,youtube,Youtube", rules)
         self.assertLess(rules.index("RULE-SET,youtube,Youtube"), rules.index("RULE-SET,google,Google"))
-        self.assertEqual("classical", providers["google"]["behavior"])
-        self.assertEqual("text", providers["google"]["format"])
-        self.assertEqual(f"./ruleset/dustinwin/{GOOGLE_RULESET_FILE}", providers["google"]["path"])
-        self.assertTrue(providers["google"]["url"].endswith(f"/ruleset/dustinwin/{GOOGLE_RULESET_FILE}"))
+        self.assertEqual("domain", providers["google"]["behavior"])
+        self.assertEqual("mrs", providers["google"]["format"])
+        self.assertEqual("./ruleset/dustinwin/google.mrs", providers["google"]["path"])
+        self.assertTrue(providers["google"]["url"].endswith("/ruleset/dustinwin/google.mrs"))
 
     def test_google_source_url_is_used_when_service_cache_is_disabled(self):
         """关闭服务端缓存时，Google 规则集应回退到真实上游 URL。"""
@@ -680,7 +679,7 @@ proxies:
 
         with patch.dict("os.environ", {"RULESET_CACHE_ENABLED": "false"}, clear=False):
             _rules, providers = build_rules("dustinwin规则", [], {})
-        self.assertEqual(GOOGLE_RULESET_URL, providers["google"]["url"])
+        self.assertEqual(f"{META_RULESET_BASE_URL}/google.mrs", providers["google"]["url"])
 
     def test_build_config_defaults_to_dustinwin_ruleset(self):
         """默认生成路径必须使用 DustinWin，避免新用户跳过分流页时漏掉 AI/Gemini。"""
@@ -1070,6 +1069,7 @@ class AiExtraRulesetTest(unittest.TestCase):
     def test_covers_claude_third_party_hosts(self):
         for host in ("r.stripe.com", "js.stripe.com", "m.stripe.network", "siftscience.com", "cdn.sift.com",
                      "hexagon-analytics.com", "us5.datadoghq.com", "browser-intake-us5-datadoghq.com", "us.sentry.io",
+                     "o1158394.ingest.us.sentry.io",
                      "statsigapi.net", "api.statsig.com", "featureassets.org", "fcmtoken.googleapis.com",
                      "withpersona.com", "o33249.ingest.us.sentry.io",
                      "o33249.ingest.sentry.io", "chatgpt.livekit.cloud"):

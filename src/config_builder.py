@@ -39,8 +39,6 @@ SUBSCRIPTION_ANNOUNCE = "\n".join(
 DUSTINWIN_RULESET_BASE_URL = "https://github.com/DustinWin/ruleset_geodata/releases/download/mihomo-ruleset"
 DUSTINWIN_RULESET_INTERVAL = 604800
 DUSTINWIN_RULESET_PATH_PREFIX = "./ruleset/dustinwin"
-GOOGLE_RULESET_FILE = "google.list"
-GOOGLE_RULESET_URL = "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Google/Google.list"
 DEFAULT_RULE_TYPE = "dustinwin规则"
 
 
@@ -210,7 +208,7 @@ DUSTINWIN_PROVIDERS_MAP = {
     "games-cn": {"file": "games-cn.mrs", "behavior": "domain", "format": "mrs", "target": "Domestic"},
     # 学术集合包含 scholar.google.*，必须在完整 Google 列表之前，否则谷歌学术不受 Scholar 组控制。
     "scholar": _meta_provider("category-scholar-!cn", "scholar", "Scholar"),
-    "google": {"file": GOOGLE_RULESET_FILE, "behavior": "classical", "format": "text", "target": "Google", "url": GOOGLE_RULESET_URL},
+    "google": _meta_provider("google", "google", "Google"),
     "telegram": _meta_provider("telegram", "telegram", "Telegram"),
     "discord": _meta_provider("discord", "discord", "Discord"),
     "paypal": _meta_provider("paypal", "paypal", "PayPal"),

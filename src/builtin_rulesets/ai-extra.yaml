@@ -5,8 +5,9 @@
 #
 # 维护规则：
 # - 排在 ai 之后、ads / google / proxy 等大名单之前，所以这里的条目会覆盖广告拦截（例如 Sift、Statsig）。
-# - 不收录 challenges.cloudflare.com：它是所有 Cloudflare 网站共用的人机验证，验证结果和出口 IP 绑定，
-#   固定到 AI 出口会让走 Proxy 的网站（例如 linux.do）验证反复失败。
+# - 内置默认不收录 challenges.cloudflare.com：它是所有 Cloudflare 网站共用的人机验证，验证结果和出口 IP 绑定，
+#   固定到 AI 出口会让走 Proxy 的网站（例如 linux.do）验证反复失败。若某账号需在保留 Proxy 为非统一出口
+#   （例如 HK）时仍强制其走 AI Suite，请按账号在自定义规则中单独添加 DOMAIN,challenges.cloudflare.com,AI Suite。
 # - 只写服务专用域名；sentry.io、datadoghq.com 这类通用监控平台只写 Anthropic 用到的精确主机，
 #   其他网站的 Sentry / Datadog 上报仍按原规则处理。
 # - 每条注明依据；改动后文件随镜像发布，客户端按 interval（86400 秒）拉取新版本。
@@ -28,6 +29,7 @@ payload:
   - 'us5.datadoghq.com'                  # Datadog US5 站点 [X]
   - 'browser-intake-us5-datadoghq.com'   # Datadog RUM 前端上报，不是 datadoghq.com 的子域 [NC]
   - 'us.sentry.io'                       # Sentry US 区域 [X]
+  - 'o1158394.ingest.us.sentry.io'       # Anthropic Claude Code Sentry US 精确上报主机 [实测：原被 ads 拦截]
   # ---------- 功能开关（Claude Code 使用 Statsig）----------
   - '+.statsigapi.net'                   # Statsig API [NC]
   - '+.statsig.com'                      # Statsig 主域名 api.statsig.com；SDK 先连它，失败才用下面的备用域名 [实测]
