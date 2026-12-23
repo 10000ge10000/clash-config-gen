@@ -84,8 +84,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="v1.19.33"
-          sha256="132f6f3edf9a65e62f04853aed3358472e0b2b7666daa8419edfa2ddf5bb6323"
+          version=$(sed -n 's/^ARG MIHOMO_VERSION=//p' Dockerfile)
+          sha256=$(sed -n 's/^ARG MIHOMO_SHA256_AMD64=//p' Dockerfile)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$sha256" =~ ^[[:xdigit:]]{64}$ ]]
           curl -fsSL "https://github.com/MetaCubeX/mihomo/releases/download/${version}/mihomo-linux-amd64-${version}.gz" -o /tmp/mihomo.gz
           echo "${sha256}  /tmp/mihomo.gz" | sha256sum -c -
           gunzip /tmp/mihomo.gz

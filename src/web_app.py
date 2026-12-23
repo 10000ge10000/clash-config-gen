@@ -3220,7 +3220,7 @@ with tab1:
             "输入分享链接",
             placeholder="ss://... 或 vless://...，多条链接可一行一条",
             height=140,
-            help="支持 ss、trojan、vmess、vless、tuic、hysteria2/hy2、anytls 等常见分享链接。",
+            help="支持 ss、trojan、vmess、vless、tuic、hysteria2/hy2、anytls、tt://? 等常见分享链接。",
         )
 
     if import_method != "手动添加" and st.button(
@@ -3288,7 +3288,7 @@ with tab1:
         )
     
         # 节点类型选择
-        node_type = st.selectbox("选择节点类型", ["ss", "vless", "vmess", "trojan", "anytls", "tuic", "hysteria2"], help="选择要添加的代理节点类型")
+        node_type = st.selectbox("选择节点类型", ["ss", "vless", "vmess", "trojan", "anytls", "tuic", "hysteria2", "trusttunnel"], help="选择要添加的代理节点类型")
     
         # 通用字段
         col1, col2 = st.columns(2)
@@ -3524,6 +3524,15 @@ with tab1:
             # 其他选项
             vless_skip_cert_verify = st.checkbox("跳过证书验证", value=False, key=f"vless_skip_cert_verify_{node_type}", help="是否跳过TLS证书验证")
     
+        elif node_type == "trusttunnel":
+            trusttunnel_username = st.text_input("TrustTunnel 用户名", "onekey")
+            trusttunnel_password = st.text_input("TrustTunnel 密码", type="password")
+            trusttunnel_sni = st.text_input("TrustTunnel SNI", "www.bing.com")
+            trusttunnel_pin = st.text_input("TrustTunnel 证书指纹 (SHA-256)")
+            trusttunnel_skip_cert_verify = st.checkbox("跳过 TrustTunnel 证书验证", value=False)
+            trusttunnel_health_check = st.checkbox("健康检查", value=True)
+            trusttunnel_quic = st.checkbox("HTTP/3 (QUIC)", value=False)
+            trusttunnel_alpn = "h3" if trusttunnel_quic else "h2"
         elif node_type == "anytls":
             col3, col4 = st.columns(2)
             with col3:
@@ -3578,6 +3587,8 @@ with tab1:
             "vless_ws_host", "vless_h2_path", "vless_h2_host", "vless_grpc_service_name",
             "vless_tfo", "vless_fp", "vless_ip_version", "vless_public_key", "vless_short_id",
             "vless_skip_cert_verify", "anytls_password", "anytls_sni", "anytls_fp",
+            "trusttunnel_username", "trusttunnel_password", "trusttunnel_sni", "trusttunnel_pin",
+            "trusttunnel_quic", "trusttunnel_alpn", "trusttunnel_health_check", "trusttunnel_skip_cert_verify",
             "anytls_skip_cert_verify", "anytls_alpn", "anytls_ip_version",
             "anytls_idle_session_check_interval", "anytls_idle_session_timeout", "anytls_min_idle_session",
             "anytls_ech_enabled", "anytls_ech_config", "anytls_ech_query_server_name",

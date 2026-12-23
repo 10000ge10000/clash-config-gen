@@ -416,7 +416,9 @@ test('V2 真实 FastAPI 工作台端到端流程、隔离持久化与响应式�
   // 基础规则只读预览：不提供逐条修改，切换规则源后内容和省略条数随之变化。
   await expect(providerTargets.locator('select')).toHaveCount(0);
   await expect(providerTargets.locator('.target-row')).toHaveCount(4);
-  await expect(providerTargets.locator('.flow-omitted')).toContainText('46');
+  const totalRules = await state(page, () => window.v2State.ruleCatalog['dustinwin规则'].rules.length);
+  expect(totalRules).toBeGreaterThan(4);
+  await expect(providerTargets.locator('.flow-omitted')).toHaveAttribute('data-rule-omitted', String(totalRules - 4));
 
   expect(await page.locator('#ruleTarget option').evaluateAll((options) => options.map((option) => option.value))).not.toContain('no-resolve');
   expect(await page.locator('#rulesetTarget option').evaluateAll((options) => options.map((option) => option.value))).not.toContain('no-resolve');
@@ -928,6 +930,14 @@ test('V2 修补回归：新增节点默认值、smux/链式代理、MATCH 规则
   await fieldControl('node_password').fill('chain-password');
   await page.locator('#saveNodeBtn').click();
   await expect(page.locator('#nodeGrid .node-card').filter({ hasText: 'Default-TLS-VMess-Chain' })).toHaveCount(1, { timeout: 15_000 });
+
+  await openManualForm('trusttunnel');
+  expect(await fieldControl('trusttunnel_skip_cert_verify').isChecked()).toBe(false);
+  await fieldControl('trusttunnel_quic').check();
+  await expect(fieldControl('trusttunnel_alpn')).toHaveValue('h3');
+  await fieldControl('trusttunnel_quic').uncheck();
+  await expect(fieldControl('trusttunnel_alpn')).toHaveValue('h2');
+  await page.locator('#cancelNodeBtn').click();
 
   // --- 3. 新增 anytls：跳过证书验证默认勾选 ---
   await openManualForm('anytls');
@@ -1878,6 +1888,21 @@ test('V2 onekey 表单回显：smux Brutal 与 TFO 勾选，Hy2 不写入默认�
       enabled: true
       up: 900
       down: 800
+- name: "Echo-TrustTunnel"
+  type: trusttunnel
+  server: 203.0.113.7
+  port: 9532
+  username: onekey
+  password: test-endpoint
+  sni: example.com
+  fingerprint: "${'AB'.repeat(32)}"
+  skip-cert-verify: false
+  udp: true
+  quic: true
+  alpn: [h3]
+  congestion-controller: bbr
+  bbr-profile: standard
+  health-check: true
 - name: "Echo-Hy2"
   type: hysteria2
   server: 203.0.113.7
@@ -1886,7 +1911,7 @@ test('V2 onekey 表单回显：smux Brutal 与 TFO 勾选，Hy2 不写入默认�
   sni: www.bing.com
 `);
   await page.locator('#importBtn').click();
-  await expect(page.locator('#importSummary')).toContainText('本次导入 2 个节点', { timeout: 15_000 });
+  await expect(page.locator('#importSummary')).toContainText('本次导入 3 个节点', { timeout: 15_000 });
   await expect(page.locator('#importMessages')).toBeHidden();
   await waitForSaved(page);
   await page.locator('#step-tab-2').click();
@@ -1901,6 +1926,18 @@ test('V2 onekey 表单回显：smux Brutal 与 TFO 勾选，Hy2 不写入默认�
     await expect(page.locator('#nodeFormPanel')).toBeHidden({ timeout: 15_000 });
     await waitForSaved(page);
   };
+
+  await openCard('Echo-TrustTunnel');
+  await expect(field('trusttunnel_pin')).toHaveValue('AB'.repeat(32));
+  await expect(field('trusttunnel_quic')).toBeChecked();
+  await field('trusttunnel_quic').uncheck();
+  await expect(field('trusttunnel_alpn')).toHaveValue('h2');
+  await saveForm();
+  const tt = await node('Echo-TrustTunnel');
+  expect(tt.fingerprint).toBe('AB'.repeat(32));
+  expect(tt.quic).toBeUndefined();
+  expect(tt['congestion-controller']).toBeUndefined();
+  expect(tt.alpn).toEqual(['h2']);
 
   await openCard('Echo-Vision');
   await expect(field('vless_tfo')).toBeChecked();

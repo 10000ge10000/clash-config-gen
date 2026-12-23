@@ -1333,7 +1333,7 @@
     var placeholders = {
       yaml: "粘贴完整 config.yaml、proxies 片段或节点列表",
       url: "输入订阅 URL",
-      share: "每行一条 ss://、vless://、vmess://、trojan://、hysteria2://、tuic:// 或 anytls://"
+      share: "每行一条 ss://、vless://、vmess://、trojan://、hysteria2://、tuic://、anytls:// 或 tt://?"
     };
     input.placeholder = placeholders[state.importMethod] || placeholders.yaml;
     input.setAttribute("aria-label", state.importMethod === "url" ? "订阅 URL" : "导入内容");
@@ -2276,6 +2276,13 @@
     var visibilityRoot = visibility && visibility.root ? visibility.root : parent;
     var affectsVisibility = !visibility || !visibility.keys || Boolean(visibility.keys[field.key]);
     control.addEventListener("change", function () {
+      if (field.key === "trusttunnel_quic") {
+        var alpn = visibilityRoot.querySelector('[data-field-key="trusttunnel_alpn"]');
+        if (alpn) {
+          alpn.value = control.checked ? "h3" : "h2";
+          alpn.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }
       onChange(field, control);
       if (affectsVisibility) updateSchemaVisibility(visibilityRoot);
     });
@@ -2611,6 +2618,7 @@
       trusttunnel_username: value.username || "",
       trusttunnel_password: value.password || "",
       trusttunnel_sni: value.sni || "",
+      trusttunnel_pin: value.fingerprint || "",
       trusttunnel_fp: value["client-fingerprint"] || "none",
       trusttunnel_skip_cert_verify: Boolean(value["skip-cert-verify"]),
       trusttunnel_name_cert_verify: value["name-cert-verify"] || "",
@@ -2975,6 +2983,8 @@
     "obfs-password": ["hy2_obfs_type"],
     "ports": ["enable_port_hopping"],
     "client-fingerprint": ["hy2_fingerprint", "trusttunnel_fp"],
+    "fingerprint": ["trusttunnel_pin"],
+    "quic": ["trusttunnel_quic"],
     "name-cert-verify": ["trusttunnel_name_cert_verify"],
     "congestion-controller": ["trusttunnel_quic"],
     "bbr-profile": ["trusttunnel_quic"],
@@ -3221,7 +3231,8 @@
       port: port,
       source: source,
       single: Boolean(single),
-      key: [name, type, server, port, source, single ? "single" : ""].join("\u0001"),
+      quic: node.quic === true,
+      key: [name, type, server, port, source, node.quic === true, single ? "single" : ""].join("\u0001"),
       haystack: (name + " " + type + " " + server + " " + port + " " + source).toLowerCase()
     };
   }
@@ -3235,7 +3246,7 @@
     appendText(top, info.name, "node-name").title = info.name + (info.server ? "\n" + info.server + (info.port ? ":" + info.port : "") : "");
     if (info.single) appendText(top, "单节点", "vps-status single");
     appendText(top, info.type || "未指定协议", "badge b-" + info.type.replace(/[^a-z0-9_-]/gi, ""));
-    appendText(top, transportOf(info.type), "node-transport");
+    appendText(top, transportOf(info.type, info.quic), "node-transport");
     fragment.appendChild(top);
     var actions = document.createElement("div");
     actions.className = "node-actions";
@@ -3489,7 +3500,7 @@
     var server = String(node && (node.server || node.ip) || "");
     var port = node && node.port !== undefined && node.port !== null ? ":" + node.port : "";
     appendText(line, member, "vps-member-name").title = member + "\n" + (type || "未知协议") + (server ? " · " + server + port : "");
-    appendText(line, transportOf(type), "node-transport");
+    appendText(line, transportOf(type, node && node.quic), "node-transport");
     row.appendChild(line);
     var actions = document.createElement("div");
     actions.className = "vps-member-actions";
@@ -3857,7 +3868,8 @@
   var HEALTH_LABELS = { ok: "可用", down: "不可用", warn: "主用不可用，已回落到备用", idle: "检测中", skipped: "未检测" };
   var HEALTH_SKIP_REASONS = { private: "未检测：内网或本机地址", unsupported: "未检测：该类型不需要检测", ipv6: "未检测：服务器暂无 IPv6 出口", limit: "未检测：超过检测数量上限" };
 
-  function transportOf(type) {
+  function transportOf(type, quic) {
+    if (String(type).toLowerCase() === "trusttunnel" && quic === true) return "UDP";
     return UDP_NODE_TYPES[String(type || "").toLowerCase()] ? "UDP" : "TCP";
   }
 

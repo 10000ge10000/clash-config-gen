@@ -122,6 +122,8 @@ def normalize_proxy(proxy: dict[str, Any]) -> NormalizationResult:
             normalized.pop("fingerprint", None)
             warnings.append("已将 fingerprint 转换为 client-fingerprint，避免 mihomo 当作证书固定字段")
         elif not CERTIFICATE_PIN_PATTERN.fullmatch(raw_fingerprint):
+            if normalized.get("type") == "trusttunnel":
+                errors.append("TrustTunnel 证书指纹应为 SHA-256")
             normalized.pop("fingerprint", None)
             warnings.append("已移除不符合 SHA256 证书固定格式的 fingerprint")
 
@@ -338,7 +340,9 @@ def validate_proxy_fields(proxy: dict[str, Any]) -> list[str]:
             errors.append(str(exc))
 
     if proxy_type == "trusttunnel":
-        if _normalize_bool_value(proxy.get("quic")) is True:
+        if proxy.get("fingerprint") and _normalize_bool_value(proxy.get("skip-cert-verify")) is True:
+            errors.append("TrustTunnel 指定证书指纹时不能跳过验证")
+        if _normalize_bool_value(proxy.get("quic")) is True or proxy.get("alpn"):
             raw_alpn = proxy.get("alpn")
             if isinstance(raw_alpn, str):
                 alpn_values = [item.strip().lower() for item in raw_alpn.split(",") if item.strip()]
@@ -346,7 +350,10 @@ def validate_proxy_fields(proxy: dict[str, Any]) -> list[str]:
                 alpn_values = [str(item).strip().lower() for item in raw_alpn if str(item).strip()]
             else:
                 alpn_values = []
-            if "h3" not in alpn_values:
+            quic = _normalize_bool_value(proxy.get("quic")) is True
+            if not quic and "h2" not in alpn_values:
+                errors.append("TrustTunnel HTTP/2 模式需要 h2")
+            if quic and "h3" not in alpn_values:
                 errors.append("TrustTunnel 开启 QUIC 时 alpn 必须包含 h3")
         raw_max_streams = proxy.get("max-streams")
         try:

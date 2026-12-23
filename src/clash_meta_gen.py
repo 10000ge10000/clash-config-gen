@@ -160,6 +160,8 @@ RESERVED_GROUP_NAMES = {
 
 
 def _proxy_transport(proxy):
+    if str(proxy.get("type") or "").lower() == "trusttunnel" and proxy.get("quic") is True:
+        return "udp"
     return "udp" if str(proxy.get("type") or "").lower() in UDP_PROXY_TYPES else "tcp"
 
 

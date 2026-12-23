@@ -20,11 +20,12 @@ from urllib3 import connection as urllib3_connection
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
+from trusttunnel import parse_trusttunnel
 from normalizer import normalize_proxy, parse_strict_port
 
 
 REQUIRED_PROXY_FIELDS = {"name", "type", "server", "port"}
-SUPPORTED_SHARE_SCHEMES = ("ss://", "trojan://", "vmess://", "vless://", "hysteria2://", "hy2://", "tuic://", "anytls://")
+SUPPORTED_SHARE_SCHEMES = ("ss://", "trojan://", "vmess://", "vless://", "hysteria2://", "hy2://", "tuic://", "anytls://", "tt://?")
 DEFAULT_EXTERNAL_FETCH_DEADLINE_SECONDS = 30
 
 
@@ -377,6 +378,8 @@ def validate_proxies(proxies: list[Any]) -> tuple[list[dict[str, Any]], list[str
 
 def parse_share_link(share_link: str) -> dict[str, Any]:
     """解析常见单条分享链接，作为手动导入的补充能力。"""
+    if share_link.strip().startswith("tt://?"):
+        return parse_trusttunnel(share_link.strip())
     parsed = urlparse(share_link.strip())
     protocol = parsed.scheme.lower()
     if protocol == "ss":
@@ -552,7 +555,7 @@ def _maybe_decode_base64(text: str) -> list[str]:
     for candidate in {compact, compact.replace("-", "+").replace("_", "/")}:
         try:
             decoded = base64.b64decode(candidate + "=" * (-len(candidate) % 4), validate=False).decode("utf-8")
-            if any(marker in decoded for marker in ("proxies:", "ss://", "vmess://", "vless://", "hysteria2://", "tuic://", "anytls://")):
+            if any(marker in decoded for marker in ("proxies:", *SUPPORTED_SHARE_SCHEMES)):
                 results.append(decoded)
         except Exception:
             continue

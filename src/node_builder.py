@@ -10,7 +10,7 @@ import binascii
 import re
 import uuid
 
-from normalizer import parse_strict_port
+from normalizer import CERTIFICATE_PIN_PATTERN, parse_strict_port
 
 
 NODE_TYPES = ("ss", "ssr", "vmess", "trojan", "vless", "hysteria2", "tuic", "anytls", "trusttunnel")
@@ -642,7 +642,12 @@ def build_manual_node(node_type: str, fields: dict) -> dict:
         tt_username = _required_text(f, "trusttunnel_username", "用户名")
         tt_password = _required_text(f, "trusttunnel_password", "密码")
         tt_sni = _str(f.get("trusttunnel_sni")).strip()
-        tt_skip_cert_verify = _bool(f.get("trusttunnel_skip_cert_verify", True))
+        tt_skip_cert_verify = _bool(f.get("trusttunnel_skip_cert_verify", False))
+        tt_pin = _str(f.get("trusttunnel_pin")).strip()
+        if tt_pin and not CERTIFICATE_PIN_PATTERN.fullmatch(tt_pin):
+            raise ValueError("TrustTunnel 证书指纹应为 SHA-256")
+        if tt_pin and tt_skip_cert_verify:
+            raise ValueError("指定 TrustTunnel 证书指纹时请关闭跳过验证")
         tt_name_cert_verify = _str(f.get("trusttunnel_name_cert_verify")).strip()
         tt_fp = _enum_field(f, "trusttunnel_fp", "TrustTunnel 客户端指纹", FINGERPRINT_OPTIONS, default="chrome")
         tt_quic = _bool(f.get("trusttunnel_quic"))
@@ -660,6 +665,8 @@ def build_manual_node(node_type: str, fields: dict) -> dict:
         tt_ip_version = _ip_version_field_value(f, "trusttunnel_ip_version")
 
         alpn_items = [] if tt_alpn == "none" else [item.strip() for item in tt_alpn.split(",") if item.strip()]
+        if not tt_quic and alpn_items and "h2" not in alpn_items:
+            raise ValueError("TrustTunnel HTTP/2 模式需要 h2")
         if tt_quic and "h3" not in alpn_items:
             raise ValueError("TrustTunnel 开启 QUIC 时 ALPN 必须包含 h3")
         if tt_max_streams is not None and tt_max_streams > 0 and (
@@ -672,6 +679,8 @@ def build_manual_node(node_type: str, fields: dict) -> dict:
         manual_node["udp"] = node_udp
         manual_node["health-check"] = tt_health_check
         manual_node["skip-cert-verify"] = tt_skip_cert_verify
+        if tt_pin:
+            manual_node["fingerprint"] = tt_pin
         if tt_sni:
             manual_node["sni"] = tt_sni
         if tt_name_cert_verify:
@@ -894,7 +903,8 @@ NODE_FORM_SCHEMA = {
         _f("trusttunnel_password", "密码", "password", required=True),
         _f("trusttunnel_sni", "SNI", default="www.bing.com"),
         _f("trusttunnel_fp", "客户端指纹", "select", default="chrome", options=FINGERPRINT_OPTIONS),
-        _f("trusttunnel_skip_cert_verify", "跳过证书验证", "checkbox", default=True),
+        _f("trusttunnel_skip_cert_verify", "跳过证书验证", "checkbox", default=False),
+        _f("trusttunnel_pin", "证书指纹 (SHA-256)", help_="自签证书请填写服务器导出的 fingerprint，区别于客户端指纹"),
         _f("trusttunnel_name_cert_verify", "证书主机名校验 (name-cert-verify)"),
         _f("trusttunnel_quic", "启用 QUIC (H3)", "checkbox", default=False),
         _f("trusttunnel_alpn", "ALPN", "select", default="h2", options=TRUSTTUNNEL_ALPN_OPTIONS,

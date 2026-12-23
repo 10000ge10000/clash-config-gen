@@ -16,7 +16,7 @@
 | 持久化存储 | 使用 SQLite 保存用户、节点、规则、订阅 Token 和最终 YAML |
 | 用户系统 | 支持普通用户注册登录，管理员账号由 Docker 环境变量初始化 |
 | onekey 适配 | 支持导入 `onekey.sh` 打印的 OpenClash YAML 节点片段 |
-| 手动节点 | 保留手动添加 SS、VLESS、VMess、TUIC、AnyTLS、Hysteria2 等节点 |
+| 手动节点 | 保留手动添加 SS、VLESS、VMess、TUIC、AnyTLS、Hysteria2、TrustTunnel 等节点 |
 | 增强分流 | 默认使用 DustinWin `mihomo-ruleset`，补全 AI、流媒体、国内外域名与 IP 规则 |
 | 规则自动更新 | OpenClash/mihomo 按订阅中的 `rule-providers.interval` 每周更新，服务端也会缓存一份规则集 |
 | Docker 部署 | 使用 GHCR 镜像和 Docker Compose 运行，数据通过 volume 持久化 |
@@ -24,7 +24,7 @@
 
 ## 兼容范围
 
-- **协议**：可视化录入 Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC；YAML 导入支持 WireGuard。项目明确拒绝 `type: masque` 节点。
+- **协议**：可视化录入 Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC、TrustTunnel；YAML 导入支持 WireGuard。项目明确拒绝 `type: masque` 节点。
 - **内核**：镜像固定 Mihomo Meta `v1.19.33`，配置发布前执行真实 `mihomo -t`；镜像支持 AMD64、ARM64。
 - **客户端**：OpenClash、Nikki、Clash Verge Rev、FlClash，以及其他支持对应 Mihomo 配置格式的客户端。
 
@@ -379,6 +379,7 @@ V2 上传的自定义规则集会保存为用户隔离的内容哈希版本，�
 | VLESS XHTTP Reality Enc | `uuid`、`network: xhttp`、`xhttp-opts`、`encryption`、`alpn`、`servername`、`reality-opts`、`client-fingerprint`（客户端内核需 v1.19.22 或更高） |
 | TUIC v5 | `uuid`、`password`、`sni`、`alpn`、`udp-relay-mode`、`congestion-controller` |
 | Shadowsocks 2022 | `cipher`、`password`、`udp` |
+| TrustTunnel | `username`、`password`、`sni`、`fingerprint`、`quic`、`alpn`、`health-check`、连接池及拥塞控制参数 |
 | AnyTLS | `password`、`sni`、`alpn`、`client-fingerprint`、`skip-cert-verify`、`ech-opts` |
 | VMess WebSocket | `uuid`、`alterId`、`cipher`、`tls`、`network: ws`、`ws-opts.path`、`ws-opts.headers`、`smux.brutal-opts` |
 | Hysteria2 | `password`、`sni`、`alpn`、`ports`、`hop-interval` |
@@ -389,6 +390,12 @@ V2 上传的自定义规则集会保存为用户隔离的内容哈希版本，�
 - 端口必须在 `1-65535` 范围内。
 - 重名节点默认跳过；勾选“覆盖同名节点”后就地替换。
 - 对部分 OpenClash 内核可能不支持的协议字段只提示警告，不擅自删除。
+
+### TrustTunnel 导入
+
+可以粘贴 onekey 的单节点 YAML、整份 `x export` 或单地址静态 `tt://?` 链接。含订阅地址、多端点或不兼容 TLS 扩展的链接会提示改用 YAML。链接包含登录凭据，勿公开分享。
+
+H2 使用 TCP，H3 使用 UDP。V2 表单切换 QUIC 会联动 ALPN，保存后同步更新回落组传输类型。自签证书请保留服务器导出的 SHA-256 指纹。该值与浏览器客户端指纹相互独立。更换证书后需要更新节点。
 
 ### TCP Brutal 与多路复用 (smux) 使用指引
 

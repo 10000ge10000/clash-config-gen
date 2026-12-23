@@ -41,7 +41,7 @@ test('节点工作流和响应式契约保持可用', async ({ page }) => {
     'AnyTLS',
     'Hysteria2',
     'TUIC',
-    'Mihomo Meta v1.19.33',
+    'Mihomo Meta v1.19.35',
     'OpenClash',
     'Nikki',
     'Clash Verge Rev',
@@ -163,7 +163,7 @@ test('节点工作流和响应式契约保持可用', async ({ page }) => {
   await expect(page.getByText("节点 'Chain-Node' 已添加。", { exact: true })).toBeVisible({ timeout: 30_000 });
 
   await openWorkspaceTab(page, '分流规则');
-  for (const title of ['DustinWin 预设规则目标', '单条规则（0）', '添加新规则集']) {
+  for (const title of ['内置规则集目标', '单条规则（0）', '添加新规则集']) {
     const details = page.locator('details').filter({ hasText: title }).first();
     await expect(details).toBeVisible({ timeout: 30_000 });
     expect(await details.evaluate((element) => element.open)).toBe(false);
