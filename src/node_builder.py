@@ -27,6 +27,12 @@ ALPN_OPTIONS = ["h3", "h3-29", "h3-27"]
 VMESS_NETWORK_OPTIONS = ["tcp", "ws", "h2", "grpc"]
 TROJAN_NETWORK_OPTIONS = ["tcp", "ws", "grpc"]
 VLESS_NETWORK_OPTIONS = ["tcp", "ws", "h2", "grpc", "http", "xhttp"]
+XHTTP_WINDOW_OPTIONS = [
+    ["default", "内核默认（不写入）"],
+    *[[str(size << 20), f"{size} MiB"] for size in (4, 8, 16, 32)],
+    ["custom", "自定义字节数"],
+]
+XHTTP_WINDOW_HELP = "仅 mihomo v1.19.35+ 的 HTTP/2 生效。窗口越大，潜在内存开销越高。"
 VLESS_XHTTP_MODE_OPTIONS = ["auto", "stream-one", "stream-up", "packet-up"]
 VMESS_CIPHER_OPTIONS = ["auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305"]
 SS_CIPHER_OPTIONS = [
@@ -587,6 +593,13 @@ def build_manual_node(node_type: str, fields: dict) -> dict:
             if vless_xhttp_host:
                 xhttp_opts["host"] = vless_xhttp_host
             xhttp_opts["mode"] = _enum_field(f, "vless_xhttp_mode", "XHTTP mode", VLESS_XHTTP_MODE_OPTIONS, default="stream-one")
+            window = _enum_field(f, "vless_xhttp_window", "XHTTP 接收窗口",
+                                 [key for key, _ in XHTTP_WINDOW_OPTIONS], default="default")
+            if window == "custom":
+                xhttp_opts["max-receive-buffer-per-stream"] = _int_field(
+                    f, "vless_xhttp_window_bytes", "XHTTP 接收窗口", minimum=0, maximum=2147483647)
+            elif window != "default":
+                xhttp_opts["max-receive-buffer-per-stream"] = int(window)
             manual_node["xhttp-opts"] = xhttp_opts
 
         vless_encryption = _str(f.get("vless_encryption")).strip()
@@ -841,6 +854,12 @@ NODE_FORM_SCHEMA = {
         _f("vless_h2_host", "HTTP/2 Host", visible={"key": "vless_network", "equals": "h2"}),
         _f("vless_grpc_service_name", "gRPC service-name", visible={"key": "vless_network", "equals": "grpc"}, required=True),
         _f("vless_xhttp_path", "XHTTP path", default="/", visible={"key": "vless_network", "equals": "xhttp"}),
+        _f("vless_xhttp_window", "HTTP/2 单流接收窗口", "select", default="default",
+           options=XHTTP_WINDOW_OPTIONS, help_=XHTTP_WINDOW_HELP,
+           visible={"key": "vless_network", "equals": "xhttp"}),
+        _f("vless_xhttp_window_bytes", "自定义接收窗口（字节）", "number", minimum=0, maximum=2147483647,
+           help_="0 表示使用内核默认值。下载方向若已单独设置，以下载设置为准。",
+           visible={"key": "vless_xhttp_window", "equals": "custom"}),
         _f("vless_xhttp_host", "XHTTP Host", visible={"key": "vless_network", "equals": "xhttp"}),
         _f("vless_xhttp_mode", "XHTTP mode", "select", default="stream-one", options=VLESS_XHTTP_MODE_OPTIONS,
            visible={"key": "vless_network", "equals": "xhttp"}),

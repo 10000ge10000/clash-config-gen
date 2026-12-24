@@ -1849,6 +1849,26 @@ proxies:
   await waitForSaved(page);
   const saved = (await nodeByName('OneKeyE2E-vless-xhttp')).node;
   expect(saved['xhttp-opts']).toEqual({ path: '/fixture', mode: 'stream-one' });
+  const preset = form.locator('[data-field-key="vless_xhttp_window"]');
+  const bytes = form.locator('[data-field-key="vless_xhttp_window_bytes"]');
+  const key = 'max-receive-buffer-per-stream';
+  for (const [previous, selection, expected] of [
+    ['default', '16777216', 16777216], ['16777216', 'custom', 12345678],
+    ['custom', 'custom', 0], ['custom', 'default', undefined]
+  ]) {
+    await card.getByRole('button', { name: '编辑' }).click();
+    await expect(preset).toHaveValue(previous);
+    if (previous === 'custom') await expect(bytes).toHaveValue(expected === 0 ? '12345678' : '0');
+    await preset.selectOption(selection);
+    if (selection === 'custom') await bytes.fill(String(expected));
+    else await expect(bytes).toBeHidden();
+    await form.getByRole('button', { name: '保存节点草稿' }).click();
+    await expect(form).toBeHidden();
+    await waitForSaved(page);
+    const edited = (await nodeByName('OneKeyE2E-vless-xhttp')).node;
+    expect(edited['xhttp-opts'][key]).toBe(expected);
+    expect(edited['xhttp-opts'].path).toBe('/fixture');
+  }
   expect(saved.encryption).toBe('mlkem768x25519plus.native.0rtt.fixture');
   expect(saved.alpn).toEqual(['h2']);
   expect(saved['reality-opts']['short-id']).toBe('1234abcd');

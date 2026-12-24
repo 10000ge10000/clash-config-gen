@@ -339,6 +339,17 @@ def validate_proxy_fields(proxy: dict[str, Any]) -> list[str]:
         except ValueError as exc:
             errors.append(str(exc))
 
+    if proxy_type == "vless" and proxy.get("network") == "xhttp":
+        options = proxy.get("xhttp-opts", {})
+        if not isinstance(options, dict):
+            errors.append("xhttp-opts 必须是对象")
+        else:
+            for label, section in (("xhttp-opts", options), ("download-settings", options.get("download-settings", {}))):
+                if isinstance(section, dict) and "max-receive-buffer-per-stream" in section:
+                    window = section["max-receive-buffer-per-stream"]
+                    if type(window) is not int or not 0 <= window <= 2147483647:
+                        errors.append(f"{label} 的单流接收窗口必须是 0 到 2147483647 之间的整数字节数")
+
     if proxy_type == "trusttunnel":
         if proxy.get("fingerprint") and _normalize_bool_value(proxy.get("skip-cert-verify")) is True:
             errors.append("TrustTunnel 指定证书指纹时不能跳过验证")

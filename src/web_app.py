@@ -40,7 +40,7 @@ from importers import (
     validate_ruleset_alias,
 )
 from mihomo_validator import validate_with_mihomo
-from node_builder import build_manual_node
+from node_builder import VLESS_XHTTP_MODE_OPTIONS, XHTTP_WINDOW_HELP, XHTTP_WINDOW_OPTIONS, build_manual_node
 from security import create_csrf_token, ensure_csrf_secret
 from storage import (
     ensure_admin_from_env,
@@ -3496,7 +3496,18 @@ with tab1:
         
             vless_network = st.selectbox("传输协议", ["tcp", "ws", "h2", "grpc", "http", "xhttp"], index=0, help="传输层协议")
             vless_packet_encoding = st.text_input("Packet-Encoding", "", help="数据包编码方式")
-            if vless_network == "ws":
+            if vless_network == "xhttp":
+                vless_xhttp_path = st.text_input("XHTTP path", "/")
+                vless_xhttp_host = st.text_input("XHTTP Host")
+                vless_xhttp_mode = st.selectbox("XHTTP mode", VLESS_XHTTP_MODE_OPTIONS, index=1)
+                vless_alpn = st.text_input("XHTTP ALPN", "h2")
+                vless_encryption = st.text_input("VLESS Encryption")
+                windows = dict(XHTTP_WINDOW_OPTIONS)
+                vless_xhttp_window = st.selectbox("HTTP/2 单流接收窗口", list(windows),
+                                                  format_func=windows.get, help=XHTTP_WINDOW_HELP)
+                if vless_xhttp_window == "custom":
+                    vless_xhttp_window_bytes = st.number_input("自定义接收窗口（字节）", 0, 2147483647, 4194304)
+            elif vless_network == "ws":
                 vless_ws_path = st.text_input("WebSocket path", "/vless", help="VLESS WS 的 ws-opts.path，兼容 OpenClash/mihomo。")
                 vless_ws_host = st.text_input("WebSocket Host", "", help="需要伪装 Host 时填写，留空不写入 headers。")
             elif vless_network == "grpc":
@@ -3513,7 +3524,7 @@ with tab1:
             vless_ip_version = st.selectbox("IP Version", ["默认", "dual", "ipv4", "ipv4-prefer", "ipv6", "ipv6-prefer"], index=0, help="使用的IP协议版本，默认不设置")
         
             # Reality相关参数
-            if vless_flow != "none":
+            if vless_flow != "none" or vless_network == "xhttp":
                 with st.expander("Reality 设置", expanded=True):
                     vless_public_key = st.text_input("public-key (reality)", "", help="Reality协议的公钥")
                     vless_short_id = st.text_input("short-id (reality)", "", help="Reality协议的短ID")
@@ -3584,6 +3595,8 @@ with tab1:
             "tuic_udp_relay_mode", "tuic_heartbeat_interval", "tuic_close_sni", "tuic_reduce_rtt",
             "tuic_skip_cert_verify", "tuic_fast_open", "tuic_ip_version", "vless_tls", "vless_flow",
             "vless_servername", "vless_network", "vless_packet_encoding", "vless_ws_path",
+            "vless_xhttp_path", "vless_xhttp_host", "vless_xhttp_mode", "vless_alpn", "vless_encryption",
+            "vless_xhttp_window", "vless_xhttp_window_bytes",
             "vless_ws_host", "vless_h2_path", "vless_h2_host", "vless_grpc_service_name",
             "vless_tfo", "vless_fp", "vless_ip_version", "vless_public_key", "vless_short_id",
             "vless_skip_cert_verify", "anytls_password", "anytls_sni", "anytls_fp",

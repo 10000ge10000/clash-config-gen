@@ -1,5 +1,6 @@
 import unittest
 
+from normalizer import normalize_proxy
 from node_builder import NODE_FORM_SCHEMA, build_manual_node
 
 
@@ -41,6 +42,29 @@ class VlessXhttpFormTest(unittest.TestCase):
         self.assertEqual(["h2"], node["alpn"])
         self.assertNotIn("flow", node)
         self.assertEqual("0011", node["reality-opts"]["short-id"])
+
+    def test_receive_window_presets_and_custom_bytes(self):
+        key = "max-receive-buffer-per-stream"
+        for size in (4, 8, 16, 32):
+            node = build_manual_node("vless", self.fields(vless_xhttp_window=str(size << 20)))
+            self.assertEqual(node["xhttp-opts"][key], size << 20)
+        for value in (0, 12345678, 2147483647):
+            node = build_manual_node("vless", self.fields(
+                vless_xhttp_window="custom", vless_xhttp_window_bytes=value))
+            self.assertEqual(node["xhttp-opts"][key], value)
+        node = build_manual_node("vless", self.fields(vless_xhttp_window="default", vless_xhttp_window_bytes=123))
+        self.assertNotIn(key, node["xhttp-opts"])
+        node["xhttp-opts"]["download-settings"] = {key: 0}
+        self.assertEqual(normalize_proxy(node).errors, [])
+        node["xhttp-opts"]["download-settings"][key] = -1
+        self.assertTrue(normalize_proxy(node).errors)
+
+    def test_receive_window_invalid(self):
+        for value in (True, "", None, -1, 3.5, 2147483648):
+            with self.assertRaises(ValueError):
+                build_manual_node("vless", self.fields(vless_xhttp_window="custom", vless_xhttp_window_bytes=value))
+        with self.assertRaises(ValueError):
+            build_manual_node("vless", self.fields(vless_xhttp_window="unknown"))
 
     def test_empty_encryption_is_omitted(self):
         node = build_manual_node("vless", self.fields(vless_encryption="none"))

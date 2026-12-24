@@ -2172,7 +2172,6 @@
       field.classList.toggle("schema-field-hidden", hidden);
       conditional.push({ field: field, key: condition && condition.key, hidden: hidden });
     });
-    if (!isGlobal) return;
     // 条件依赖的开关自身被隐藏时，子字段也隐藏（软路由模式下“启用 DNS”隐藏，DNS 子项不能留着）。
     var hiddenKeys = {};
     var changed = true;
@@ -2508,6 +2507,9 @@
     var h2 = isObject(value["h2-opts"]) ? value["h2-opts"] : {};
     var grpc = isObject(value["grpc-opts"]) ? value["grpc-opts"] : {};
     var xhttp = isObject(value["xhttp-opts"]) ? value["xhttp-opts"] : {};
+    var windowBytes = xhttp["max-receive-buffer-per-stream"];
+    var windowPreset = windowBytes === undefined ? "default" :
+      ([4, 8, 16, 32].includes(windowBytes / 1048576) ? String(windowBytes) : "custom");
     var quic = isObject(value["quic-params"]) ? value["quic-params"] : {};
     var fields = {
       node_name: value.name || "",
@@ -2566,6 +2568,8 @@
       vless_h2_host: Array.isArray(h2.host) ? h2.host[0] : (h2.host || ""),
       vless_grpc_service_name: grpc["grpc-service-name"] || "",
       vless_xhttp_path: xhttp.path || "/",
+      vless_xhttp_window: windowPreset,
+      vless_xhttp_window_bytes: windowPreset === "custom" ? windowBytes : "",
       vless_xhttp_host: xhttp.host || "",
       vless_xhttp_mode: xhttp.mode || "stream-one",
       vless_encryption: value.encryption || "",
@@ -3004,6 +3008,7 @@
   var FORM_OPTIONAL_NESTED = [
     [["ws-opts", "headers", "Host"], ["ws_host", "vless_ws_host"]],
     [["h2-opts", "host"], ["h2_host", "vless_h2_host"]],
+    [["xhttp-opts", "max-receive-buffer-per-stream"], ["vless_xhttp_window"]],
     [["xhttp-opts", "host"], ["vless_xhttp_host"]]
   ];
   var IMPORT_METADATA_KEYS = ["_source_id", "_source_name", "_origin_name"];
