@@ -1,6 +1,7 @@
 import json
 import unittest
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import node_health
 
@@ -15,6 +16,23 @@ def fake_resolve(mapping):
 
 def json_dump(value):
     return json.dumps(value, ensure_ascii=False)
+
+
+class GroupDelayTest(unittest.TestCase):
+    def test_delay_preserves_fixed_selection(self):
+        with mock.patch.object(node_health.shutil, "which", return_value="mihomo"), \
+                mock.patch.object(node_health.subprocess, "Popen") as spawn, \
+                mock.patch.object(node_health, "_controller_get") as get:
+            spawn.return_value.poll.return_value = None
+            get.side_effect = [(200, {}), (200, {"active": 25})]
+            result = node_health.run_mihomo_health({}, ["active", "down"])
+        self.assertEqual(result, {"active": True, "down": False})
+        request = urlsplit(get.call_args.args[2])
+        self.assertEqual(request.path, f"/group/{node_health.HEALTH_GROUP_NAME}/delay")
+        self.assertEqual(parse_qs(request.query), {
+            "url": [node_health.TEST_URL], "timeout": [str(node_health.TEST_TIMEOUT_MS)], "keep-fixed": ["true"],
+        })
+        spawn.return_value.terminate.assert_called_once()
 
 
 class PlanHealthCheckTest(unittest.TestCase):

@@ -310,7 +310,9 @@ def run_mihomo_health(config: dict, names: list) -> dict:
             if time.monotonic() > deadline:
                 raise RuntimeError("mihomo 启动超时")
             time.sleep(0.15)
-        query = urllib.parse.urlencode({"url": TEST_URL, "timeout": TEST_TIMEOUT_MS})
+        query = urllib.parse.urlencode({
+            "url": TEST_URL, "timeout": TEST_TIMEOUT_MS, "keep-fixed": "true",
+        })
         group = urllib.parse.quote(HEALTH_GROUP_NAME, safe="")
         status, delays = _controller_get(port, secret, f"/group/{group}/delay?{query}", TEST_TIMEOUT_MS / 1000 + 10)
         if status != 200 and status not in (503, 504):
