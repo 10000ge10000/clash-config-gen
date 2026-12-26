@@ -84,7 +84,23 @@ def _normalize_dual_protocol_groups(raw_groups, proxies: list[dict]) -> list[dic
             member = member.strip()
             if member in node_names and member not in clean_members:
                 clean_members.append(member)
-        groups.append({"name": name, "members": clean_members})
+        normalized = {"name": name, "members": clean_members}
+        if "subgroups" in group:
+            children = group["subgroups"]
+            if members or not isinstance(children, list) or not all(isinstance(child, str) for child in children):
+                raise HTTPException(status_code=400, detail=f"第 {index} 个组合只能包含 VPS 组名数组，不能混入节点")
+            normalized["subgroups"] = list(dict.fromkeys(child.strip() for child in children if child.strip()))
+        groups.append(normalized)
+    # 只允许一层组合，避免自引用、循环和同一个 VPS 被多个组合重复接管。
+    leaf_names = {g["name"] for g in groups if "subgroups" not in g}
+    assigned = set()
+    for group in groups:
+        for child in group.get("subgroups", []):
+            if child not in leaf_names or child == group["name"]:
+                raise HTTPException(status_code=400, detail=f"组合只能添加已有的普通 VPS 组，无法添加 '{child}'")
+            if child in assigned:
+                raise HTTPException(status_code=400, detail=f"VPS 组 '{child}' 不能同时加入多个组合")
+            assigned.add(child)
     return groups
 
 
@@ -99,11 +115,16 @@ def _dual_protocol_group_errors(draft: dict) -> tuple[list[str], list[str]]:
     node_names = {str(proxy.get("name") or "") for proxy in draft.get("proxies") or []}
     seen_names: set[str] = set()
     owner: dict[str, str] = {}
+    valid_leaves = {g["name"] for g in groups if g.get("name") and len(g.get("members") or []) >= 2}
     for index, group in enumerate(groups, start=1):
         name = str(group.get("name") or "").strip()
         label = name or f"第 {index} 个 VPS 组"
         members = list(group.get("members") or [])
-        if len(members) < 2:
+        if "subgroups" in group:
+            if len(valid_leaves.intersection(group["subgroups"])) < 2:
+                warnings.append(f"组合 '{label}' 有效 VPS 组不足 2 个，生成时保留原组入口")
+                continue
+        elif len(members) < 2:
             # 生成时会跳过的组不进入 YAML，名称问题不阻止发布。
             warnings.append(f"VPS 组 '{label}' 成员不足 2 个，生成订阅时会跳过")
             continue

@@ -1447,6 +1447,56 @@ class DualProtocolFallbackTest(unittest.TestCase):
         self.assertEqual("单协议节点", groups["Proxy"]["proxies"][-1])
         self.assertEqual(["Ali-1/HK-AnyTLS", "Ali-1/HK-HY2"], groups["Ali-1/HK"]["proxies"])
 
+    def test_combined_vps_preserves_priority_and_original_references(self):
+        from draft_service import _dual_protocol_group_errors, _normalize_draft
+
+        leaves = [
+            {"name": "ALI1", "members": ["Ali-1/HK-AnyTLS", "Ali-1/HK-HY2"]},
+            {"name": "ALI2", "members": ["Dedi-TUIC", "Dedi-VLESS"]},
+            {"name": "ALI3", "members": ["Solo-HY2-b", "Solo-HY2-a"]},
+        ]
+        combo = {"name": "ALI", "members": [], "subgroups": ["ALI3", " ALI1 ", "ALI2", "ALI2"]}
+        gc = {"dual_protocol_fallback": True, "dual_protocol_groups": [combo, *leaves]}
+        draft, _ = _normalize_draft({"proxies": self.PROXIES, "global_config": gc})
+        self.assertEqual(([], []), _dual_protocol_group_errors(draft))
+        saved = draft["global_config"]["dual_protocol_groups"]
+        self.assertEqual(["ALI3", "ALI1", "ALI2"], saved[0]["subgroups"])
+        expected = leaves[2]["members"] + leaves[0]["members"] + leaves[1]["members"]
+        for profile in ("minimal", "openclash-router"):
+            groups = self.groups(self.build(generation_profile=profile, dual_protocol_fallback=True, dual_protocol_groups=saved))
+            self.assertEqual("fallback", groups["ALI"]["type"])
+            self.assertEqual(expected, groups["ALI"]["proxies"])
+            self.assertEqual(expected, groups["单协议节点"]["proxies"])
+            self.assertEqual(["ALI", "Hw/SG"], groups["Auto - UrlTest"]["proxies"])
+            for leaf in leaves:
+                self.assertEqual(leaf["members"], groups[leaf["name"]]["proxies"])
+                self.assertNotIn(leaf["name"], groups["Proxy"]["proxies"])
+            if profile != "minimal":
+                self.assertIn("ALI", groups["AI Suite"]["proxies"])
+                self.assertNotIn("ALI1", groups["AI Suite"]["proxies"])
+        # 子组失效后不丢节点。剩一台时恢复原入口。
+        saved[1]["members"].pop()
+        saved[2]["members"].pop()
+        groups = self.groups(self.build(dual_protocol_fallback=True, dual_protocol_groups=saved))
+        self.assertNotIn("ALI", groups)
+        self.assertIn("ALI3", groups["Proxy"]["proxies"])
+        self.assertIn("Dedi-TUIC", groups["Proxy"]["proxies"])
+        self.assertTrue(any("保留原组" in warning for warning in _dual_protocol_group_errors(draft)[1]))
+
+    def test_combined_vps_rejects_invalid_references(self):
+        from fastapi import HTTPException
+        from draft_service import _normalize_draft
+
+        leaf = {"name": "A", "members": []}
+        combo = {"name": "B", "members": [], "subgroups": ["A"]}
+        for invalid in ({"subgroups": "A"}, {"subgroups": ["C"]}, {"subgroups": ["B"]},
+                        {"subgroups": ["missing"]}, {"subgroups": ["A"]},
+                        {"subgroups": [], "members": ["node"]}):
+            groups = [leaf, combo, {"name": "C", "members": [], **invalid}]
+            with self.subTest(invalid=invalid), self.assertRaises(HTTPException) as caught:
+                _normalize_draft({"proxies": [], "global_config": {"dual_protocol_groups": groups}})
+            self.assertEqual(400, caught.exception.status_code)
+
     def test_explicit_groups_follow_card_order_and_allow_manual_merge(self):
         groups_cfg = [
             # 手动合并：server 不同也可以；顺序以卡片为准，与全局优先级无关。

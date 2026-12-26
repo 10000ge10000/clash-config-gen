@@ -1247,7 +1247,8 @@
     var counts = state.counts || {};
     var ready = !state.loading && state.authenticated;
     var nodeCount = ready && Array.isArray(state.config.proxies) ? state.config.proxies.length : undefined;
-    setText("nodeSummary", ready ? String(nodeCount) + " 个节点" : "正在加载");
+    // 节点页的完整统计由 renderNodes 维护，保存回包不能覆盖分组和筛选计数。
+    if (!ready) setText("nodeSummary", "正在加载");
     setText("ruleCount", ready ? state.config.custom_rules.filter(function (raw) { return !isMatchRule(raw); }).length : undefined, "—");
     setText("footerNodeCount", nodeCount, "—");
     setText("footerRuleCount", ready ? counts.rules : undefined, "—");
@@ -3394,8 +3395,10 @@
       }
     }
     nodeGridView = { nodes: proxies.slice(), cards: cards };
+    var combinedCount = dualView.groups.filter(function (group) { return group.subgroups; }).length;
     setText("nodeSummary", String(proxies.length) + " 个节点" +
-      (dualView.enabled ? " · " + dualView.groups.length + " 个 VPS 组" : "") +
+      (dualView.enabled ? " · " + (dualView.groups.length - combinedCount) + " 个 VPS 组" : "") +
+      (dualView.enabled && combinedCount ? " · " + combinedCount + " 个组合" : "") +
       (query || state.nodeProtocol ? " · 当前显示 " + visible : ""));
     renderSingleNodeDivider(singles);
     renderSortPanel();
@@ -3423,7 +3426,7 @@
     var suggestions = Array.isArray(state.dualSuggestions) ? state.dualSuggestions : [];
     var groups = explicit || (enabled ? suggestions : []);
     // 只有开启时，组成员才会从“单节点”区隐藏。
-    var assigned = {};
+    var assigned = Object.create(null);
     if (enabled) {
       groups.forEach(function (group) {
         (group.members || []).forEach(function (member) { assigned[member] = true; });
@@ -3440,11 +3443,37 @@
   }
 
   function proxyByName() {
-    var map = {};
+    var map = Object.create(null);
     (Array.isArray(state.config.proxies) ? state.config.proxies : []).forEach(function (node) {
       if (node && node.name !== undefined) map[String(node.name)] = node;
     });
     return map;
+  }
+
+  // 与生成器一致：按单台 VPS 的主备顺序展开组合，客户端只列生效的最外层入口。
+  function vpsPlan(groups, nodes) {
+    var members = Object.create(null);
+    var groupOf = Object.create(null);
+    var parent = Object.create(null);
+    var combined = new Set();
+    var leaves = groups.filter(function (group) { return !group.subgroups; });
+    leaves.forEach(function (group) {
+      var valid = (group.members || []).filter(function (name) { return nodes[name] && !groupOf[name]; });
+      if (!group.name || valid.length < 2) return;
+      members[group.name] = valid;
+      valid.forEach(function (name) { groupOf[name] = group.name; });
+    });
+    groups.forEach(function (group) {
+      if (!group.subgroups) return;
+      group.subgroups.forEach(function (name) { parent[name] = group.name; });
+      var valid = group.subgroups.filter(function (name) { return members[name]; });
+      if (!group.name || valid.length < 2) return;
+      combined.add(group.name);
+      members[group.name] = valid.flatMap(function (name) { return members[name]; });
+      members[group.name].forEach(function (name) { groupOf[name] = group.name; });
+    });
+    var available = leaves.filter(function (group) { return members[group.name] && !parent[group.name]; });
+    return { members: members, groupOf: groupOf, parent: parent, combined: combined, available: available.map(function (g) { return g.name; }) };
   }
 
   function refreshVpsViews() {
@@ -3498,7 +3527,7 @@
     return button;
   }
 
-  function vpsMemberRow(member, groupName, memberIndex, node) {
+  function vpsMemberRow(member, groupName, memberIndex, node, childMembers) {
     var row = document.createElement("div");
     row.className = "vps-member";
     row.draggable = true;
@@ -3508,18 +3537,27 @@
     var line = document.createElement("div");
     line.className = "vps-member-line";
     appendText(line, "⋮⋮", "vps-grip").setAttribute("aria-hidden", "true");
-    line.appendChild(healthDot(member));
+    line.appendChild(childMembers ? healthGroupDot(member, childMembers) : healthDot(member));
     appendText(line, memberIndex === 0 ? "主用" : "备用", memberIndex === 0 ? "vps-tag vps-tag-primary" : "vps-tag");
     var type = String(node && node.type || "").toLowerCase();
     var server = String(node && (node.server || node.ip) || "");
     var port = node && node.port !== undefined && node.port !== null ? ":" + node.port : "";
     appendText(line, member, "vps-member-name").title = member + "\n" + (type || "未知协议") + (server ? " · " + server + port : "");
-    appendText(line, transportOf(type, node && node.quic), "node-transport");
+    if (childMembers) {
+      line.querySelector(".vps-member-name").title = childMembers.join(" → ") || "该组成员不足，生成时跳过";
+      appendText(line, childMembers.length ? childMembers.length + " 个节点" : "成员不足", "node-transport");
+    } else {
+      appendText(line, transportOf(type, node && node.quic), "node-transport");
+    }
     row.appendChild(line);
     var actions = document.createElement("div");
     actions.className = "vps-member-actions";
     if (memberIndex > 0) actions.appendChild(vpsButton("设主用", "primary", groupName, member));
-    actions.appendChild(vpsButton("编辑", "edit", groupName, member));
+    if (childMembers) {
+      if (memberIndex > 1) actions.appendChild(vpsButton("上移", "up", groupName, member));
+    } else {
+      actions.appendChild(vpsButton("编辑", "edit", groupName, member));
+    }
     var remove = vpsButton("移出", "remove", groupName, member);
     remove.setAttribute("aria-label", "把 " + member + " 移出该 VPS 组");
     actions.appendChild(remove);
@@ -3527,15 +3565,21 @@
     return row;
   }
 
-  function vpsGroupCard(group, nodes, freeNodes) {
+  function vpsGroupCard(group, nodes, freeNodes, plan) {
     var groupName = String(group.name || "");
     var card = document.createElement("div");
     card.className = "vps-card";
     card.dataset.card = groupName;
     var members = (group.members || []).filter(function (member) { return nodes[member]; });
+    var combined = Array.isArray(group.subgroups);
+    if (combined) {
+      members = group.subgroups;
+      freeNodes = plan.available;
+      card.classList.add("vps-combined");
+    }
     var head = document.createElement("div");
     head.className = "vps-card-head";
-    head.appendChild(healthGroupDot(groupName, members));
+    head.appendChild(healthGroupDot(groupName, combined ? plan.members[groupName] || [] : members));
     var nameInput = document.createElement("input");
     nameInput.className = "vps-name-input";
     nameInput.value = groupName;
@@ -3543,24 +3587,36 @@
     nameInput.setAttribute("aria-label", "VPS 组名");
     nameInput.maxLength = 128;
     head.appendChild(nameInput);
-    var status = appendText(head, members.length >= 2 ? "VPS" : "成员不足",
-      members.length >= 2 ? "vps-status ok" : "vps-status warn");
-    status.title = members.length >= 2 ? "VPS 回落组：主用不可用时自动切到备用" : "成员不足 2 个，不会生成";
+    var active = !!plan.members[groupName];
+    var status = appendText(head, active ? (combined ? "组合" : "VPS") : "成员不足",
+      active ? "vps-status ok" : "vps-status warn");
+    status.title = active ? "VPS 回落组：主用不可用时自动切到备用" : "有效成员不足 2 个，不会生成";
     var split = vpsButton("拆分", "split", groupName, undefined, "chip-btn danger");
-    split.title = "解散该 VPS 组，成员恢复为单节点";
+    split.title = combined ? "解除组合，恢复各 VPS 组入口" : "解散该 VPS 组，成员恢复为单节点";
     head.appendChild(split);
     card.appendChild(head);
+    if (combined && !active) {
+      appendText(card, "至少添加两个有效 VPS 组才能生效，当前保留原组入口。", "vps-caption");
+    } else if (plan.parent[groupName]) {
+      appendText(card, "所属组合 · " + plan.parent[groupName], "vps-caption");
+    }
+    var rows = card;
+    if (combined && members.length) {
+      rows = document.createElement("div");
+      rows.className = "vps-combo-members";
+      card.appendChild(rows);
+    }
     members.forEach(function (member, memberIndex) {
-      card.appendChild(vpsMemberRow(member, groupName, memberIndex, nodes[member]));
+      rows.appendChild(vpsMemberRow(member, groupName, memberIndex, nodes[member], combined ? plan.members[member] || [] : null));
     });
     if (freeNodes.length) {
       var add = document.createElement("select");
       add.className = "vps-add-select";
       add.dataset.vpsAdd = groupName;
-      add.setAttribute("aria-label", "向该 VPS 组添加节点");
+      add.setAttribute("aria-label", combined ? "添加 VPS 组到组合" : "向该 VPS 组添加节点");
       var placeholder = document.createElement("option");
       placeholder.value = "";
-      placeholder.textContent = "＋ 添加单节点到该组…";
+      placeholder.textContent = combined ? "＋ 添加 VPS 组…" : "＋ 添加单节点到该组…";
       add.appendChild(placeholder);
       freeNodes.forEach(function (name) {
         var option = document.createElement("option");
@@ -3568,31 +3624,54 @@
         option.textContent = name;
         add.appendChild(option);
       });
-      card.appendChild(add);
+      if (combined) head.insertBefore(add, split);
+      else card.appendChild(add);
     }
     return card;
   }
 
   function renderVpsPanel() {
-    var panel = $("vpsPanel");
-    if (!panel) return;
+    var root = $("vpsPanel");
+    if (!root) return;
     var view = dualProtocolView();
     var nodes = proxyByName();
     var nodeNames = Object.keys(nodes);
+    var plan = vpsPlan(view.groups, nodes);
     // 重绘会移除正在拖动的元素，dragend 不再冒泡到面板：在这里复位拖动状态。
     vpsDrag = null;
-    panel.hidden = state.loading || !nodeNames.length;
-    clearElement(panel);
-    if (panel.hidden) {
+    root.hidden = state.loading || !nodeNames.length;
+    clearElement(root);
+    if (root.hidden) {
       blockRendered("vps");
       return;
     }
+    var comboPanel = document.createElement("section");
+    if (view.enabled) {
+      comboPanel.className = "vps-panel vps-combo-panel";
+      comboPanel.setAttribute("aria-label", "多 VPS 回落组");
+      var comboHead = document.createElement("div");
+      comboHead.className = "vps-head";
+      appendText(comboHead, "多 VPS 回落组", "vps-title");
+      appendText(comboHead, plan.available.length < 2 && !view.groups.some(function (g) { return g.subgroups; })
+        ? "先在下方建立两个有效的 VPS 回落组，再组合多台 VPS。"
+        : "按顺序切换 VPS，每台的协议都不可用时再换下一台。客户端只显示组合入口。", "panel-hint");
+      var combine = vpsButton("＋ 新建组合", "combine");
+      combine.disabled = plan.available.length < 2;
+      combine.title = combine.disabled ? "需要至少两个有效且未加入组合的 VPS 组" : "将多台 VPS 组合成一个回落入口";
+      comboHead.appendChild(combine);
+      comboPanel.appendChild(comboHead);
+      root.appendChild(comboPanel);
+    }
+    var panel = document.createElement("section");
+    panel.className = "vps-panel vps-leaf-panel";
+    panel.setAttribute("aria-label", "VPS 回落组");
+    root.appendChild(panel);
     var head = document.createElement("div");
     head.className = "vps-head";
     appendText(head, "VPS 回落组", "vps-title");
     appendText(head, view.enabled ? "已开启" : "未开启", view.enabled ? "vps-status ok" : "vps-status off");
     appendText(head, view.enabled
-      ? "同一台 VPS 的多个协议合成一组，主用不可用时自动切到备用；顺序在右侧“客户端顺序”窗口调整"
+      ? "同一台 VPS 的多个协议合成一组，主用不可用时自动切到备用。"
       : "开启后可把同一台 VPS 的 UDP / TCP 节点合成自动回落组", "panel-hint");
     var tools = document.createElement("span");
     tools.className = "vps-tools";
@@ -3643,14 +3722,16 @@
       // 卡片按客户端顺序展示（组的位置 = 第一个成员在节点列表里的位置），与右侧排序窗口一致。
       var firstIndex = function (group) {
         var best = Infinity;
-        (group.members || []).forEach(function (member) {
+        (plan.members[group.name] || group.members || []).forEach(function (member) {
           var index = nodeNames.indexOf(member);
           if (index >= 0 && index < best) best = index;
         });
         return best;
       };
-      view.groups.slice().sort(function (left, right) { return firstIndex(left) - firstIndex(right); }).forEach(function (group) {
-        list.appendChild(vpsGroupCard(group, nodes, freeNodes));
+      view.groups.slice().sort(function (left, right) {
+        return firstIndex(left) - firstIndex(right);
+      }).forEach(function (group) {
+        (group.subgroups ? comboPanel : list).appendChild(vpsGroupCard(group, nodes, freeNodes, plan));
       });
       if (!view.groups.length) appendText(list, "还没有 VPS 组。点“新建 VPS 组”把同一台 VPS 的节点放在一起。", "vps-empty");
       panel.appendChild(list);
@@ -3735,6 +3816,23 @@
       showToast(action === "enable" ? "已开启双协议回落" : "已关闭双协议回落，VPS 组保留，重新开启后恢复", "info");
       return;
     }
+    if (action === "combine") {
+      var empty = dualProtocolView().groups.find(function (group) { return group.subgroups && !group.subgroups.length; });
+      if (empty) {
+        var select = $("vpsPanel").querySelector('[data-vps-add="' + cssEscape(empty.name) + '"]');
+        if (select) select.focus();
+        showToast("请先向“" + empty.name + "”添加 VPS 组", "info");
+        return;
+      }
+      var comboName = uniqueVpsName("新组合", dualProtocolView().groups);
+      editVpsGroups(function (groups) {
+        if (vpsPlan(groups, proxyByName()).available.length < 2) return false;
+        groups.unshift({ name: comboName, members: [], subgroups: [] });
+      });
+      var input = $("vpsPanel").querySelector('[data-vps-name="' + cssEscape(comboName) + '"]');
+      if (input) input.select();
+      return;
+    }
     if (action === "create") {
       editVpsGroups(function (groups) {
         groups.push({ name: uniqueVpsName("新 VPS 组", groups), members: [] });
@@ -3755,17 +3853,23 @@
         var position = groups.indexOf(findVpsGroup(groups, groupName));
         if (position < 0) return false;
         groups.splice(position, 1);
+        groups.forEach(function (other) {
+          if (other.subgroups) other.subgroups = other.subgroups.filter(function (name) { return name !== groupName; });
+        });
       });
       return;
     }
     editVpsGroup(groupName, function (group) {
-      var position = group.members.indexOf(memberName);
+      var entries = group.subgroups || group.members;
+      var position = entries.indexOf(memberName);
       if (position < 0) return false;
       if (action === "primary") {
-        group.members.splice(position, 1);
-        group.members.unshift(memberName);
+        entries.splice(position, 1);
+        entries.unshift(memberName);
+      } else if (action === "up" && position > 0) {
+        return moveInList(entries, memberName, entries[position - 1]);
       } else if (action === "remove") {
-        group.members.splice(position, 1);
+        entries.splice(position, 1);
       } else {
         return false;
       }
@@ -3787,8 +3891,11 @@
       return;
     }
     var relinked = 0;
-    editVpsGroup(oldName, function (group) {
+    editVpsGroup(oldName, function (group, allGroups) {
       group.name = name;
+      allGroups.forEach(function (other) {
+        if (other.subgroups) other.subgroups = other.subgroups.map(function (child) { return child === oldName ? name : child; });
+      });
       // 链式代理可以指向 VPS 组，改名时一并同步。
       (state.config.proxies || []).forEach(function (node) {
         if (node && String(node["dialer-proxy"] || "").trim() === oldName) {
@@ -3831,6 +3938,11 @@
       } else if (target.dataset.vpsAdd !== undefined && target.value) {
         var member = target.value;
         editVpsGroup(target.dataset.vpsAdd, function (group, groups) {
+          if (group.subgroups) {
+            if (!vpsPlan(groups, proxyByName()).available.includes(member)) return false;
+            group.subgroups.push(member);
+            return;
+          }
           if (!proxyByName()[member]) return false;
           // 一个节点只能属于一个组：从其他组移过来。
           groups.forEach(function (other) {
@@ -3869,7 +3981,7 @@
       event.preventDefault();
       var to = target.dataset.member;
       editVpsGroup(drag.group, function (group) {
-        return moveInList(group.members, drag.member, to);
+        return moveInList(group.subgroups || group.members, drag.member, to);
       });
     });
     panel.addEventListener("dragend", function () { clearVpsDrag(panel); });
@@ -4058,24 +4170,10 @@
   function sortItems() {
     var view = dualProtocolView();
     var proxies = Array.isArray(state.config.proxies) ? state.config.proxies : [];
-    var present = {};
-    proxies.forEach(function (node) { if (node) present[String(node.name)] = true; });
-    var groupOf = {};
-    if (view.enabled) {
-      // 与后端 sanitize_dual_protocol_groups 一致：成员须是现有节点、先到先得，组名非空且有效成员 ≥ 2 才生成 VPS 组。
-      view.groups.forEach(function (group) {
-        var name = String(group.name || "").trim();
-        var members = [];
-        (group.members || []).forEach(function (member) {
-          member = String(member);
-          if (present[member] && !groupOf[member] && members.indexOf(member) < 0) members.push(member);
-        });
-        if (!name || members.length < 2) return;
-        members.forEach(function (member) { groupOf[member] = name; });
-      });
-    }
+    var plan = vpsPlan(view.enabled ? view.groups : [], proxyByName());
+    var groupOf = plan.groupOf;
     var items = [];
-    var seen = {};
+    var seen = Object.create(null);
     proxies.forEach(function (node) {
       if (!node) return;
       var name = String(node.name);
@@ -4083,7 +4181,7 @@
       if (group) {
         if (seen[group]) return;
         seen[group] = true;
-        items.push({ kind: "vps", name: group, key: "vps:" + group, groupOf: groupOf });
+        items.push({ kind: "vps", name: group, combined: plan.combined.has(group), key: "vps:" + group, groupOf: groupOf });
       } else {
         items.push({ kind: "node", name: name, key: "node:" + name, node: node, groupOf: groupOf });
       }
@@ -4173,7 +4271,7 @@
     if (!panel) return;
     var items = sortItems();
     sortDrag = null;
-    panel.hidden = state.loading || items.length < 2;
+    panel.hidden = state.loading || (items.length < 2 && !items.some(function (item) { return item.combined; }));
     var toggle = $("sortToggleBtn");
     if (toggle) toggle.hidden = panel.hidden;
     clearElement(panel);
@@ -4201,7 +4299,8 @@
       appendText(row, String(index + 1), "sort-no");
       appendText(row, "⋮⋮", "sort-grip").setAttribute("aria-hidden", "true");
       appendText(row, item.name, "sort-name").title = item.name;
-      appendText(row, item.kind === "vps" ? "VPS" : "单", item.kind === "vps" ? "sort-tag vps" : "sort-tag single");
+      if (item.combined) appendText(row, "组合", "sort-tag combo");
+      else appendText(row, item.kind === "vps" ? "VPS" : "单", item.kind === "vps" ? "sort-tag vps" : "sort-tag single");
       var up = makeButton("↑", "sort-step", null);
       up.dataset.sortStep = "-1";
       up.disabled = index === 0;

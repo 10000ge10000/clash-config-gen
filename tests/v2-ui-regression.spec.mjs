@@ -2586,3 +2586,103 @@ test('V2 VPS 回落组卡片：开关、合并建议、改名、主备、排序�
   await expect(panel.getByRole('button', { name: '全部合并' })).toBeVisible();
   tracker.assertClean();
 });
+
+test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分', async ({ page }) => {
+  const tracker = trackPageFailures(page);
+  await page.route('**/api/nodes/health', route => route.fulfill({ json: {
+    enabled: true, checked_at: 1, results: { 'ALI1-HY2': 'down', 'ALI1-TCP': 'down', 'ALI2-HY2': 'ok',
+      'ALI2-TCP': 'ok', 'ALI3-HY2': 'ok', 'ALI3-TCP': 'ok', 'Hw-HY2': 'ok', 'Hw-TCP': 'ok', Solo: 'ok' },
+  } }));
+  await page.goto(baseURL);
+  await signInViaForm(page, adminUsername, adminPassword);
+  const username = `combined-${Date.now()}`;
+  await createPlainUser(page, username, temporaryUserPassword);
+  await page.locator('#userAvatar').click();
+  await page.locator('#userDropdown').getByRole('button', { name: /退出/ }).click();
+  await signInViaForm(page, username, temporaryUserPassword);
+  const proxies = [1, 2, 3].flatMap(i => [
+    { name: `ALI${i}-HY2`, type: 'hysteria2', server: `ali${i}.example.org`, port: 443, password: 'p' },
+    { name: `ALI${i}-TCP`, type: 'http', server: `ali${i}.example.org`, port: 8443 },
+  ]);
+  proxies.push({ name: 'Solo', type: 'http', server: 'solo.example.org', port: 8443 });
+  proxies.push(...proxies.slice(0, 2).map(node => ({
+    ...node, name: node.name.replace('ALI1', 'Hw'), server: 'hw.example.org',
+  })));
+  expect((await importMethod(page, 'yaml', JSON.stringify({ proxies }))).status()).toBe(200);
+  await waitForSaved(page);
+  await page.locator('#step-tab-2').click();
+  const panel = page.locator('#vpsPanel');
+  const combo = panel.locator('.vps-combined');
+  const sort = page.locator('#sortPanel .sort-name');
+  const name = combo.locator('.vps-name-input');
+  const add = combo.getByLabel('添加 VPS 组到组合');
+  await panel.getByText('开启并合并').click();
+  await waitForSaved(page);
+  await panel.getByText('＋ 新建组合', { exact: true }).click();
+  await name.fill('ALI');
+  await name.press('Enter');
+  await add.selectOption('ALI1');
+  await expect(sort).toHaveText(['ALI1', 'ALI2', 'ALI3', 'Solo', 'Hw']);
+  await add.selectOption('ALI2');
+  await expect(sort).toHaveText(['ALI', 'ALI3', 'Solo', 'Hw']);
+  await add.selectOption('ALI3');
+  await waitForSaved(page);
+  await expect(sort).toHaveText(['ALI', 'Solo', 'Hw']);
+  await expect(page.locator('#sortPanel .sort-tag')).toHaveText(['组合', '单', 'VPS']);
+  await expect(panel.locator('section .vps-title')).toHaveText(['多 VPS 回落组', 'VPS 回落组']);
+  await expect(panel.locator('.vps-leaf-panel .vps-card')).toHaveCount(4);
+  await expect(panel.locator('.vps-combo-panel .vps-card')).toHaveCount(1);
+  await expect(page.locator('#nodeSummary')).toContainText('4 个 VPS 组 · 1 个组合');
+  await page.getByLabel('把 ALI 下移一位').click();
+  await waitForSaved(page);
+  await expect(sort).toHaveText(['Solo', 'ALI', 'Hw']);
+  await page.getByLabel('把 ALI 上移一位').click();
+  await waitForSaved(page);
+  await expect(sort).toHaveText(['ALI', 'Solo', 'Hw']);
+  await expect(add.locator('option')).toHaveText(['＋ 添加 VPS 组…', 'Hw']);
+  await expect(panel.getByText('＋ 新建组合', { exact: true })).toBeDisabled();
+  await page.reload();
+  await page.locator('#step-tab-2').click();
+  await expect(name).toHaveValue('ALI');
+  const rows = combo.locator('.vps-member-name');
+  await expect(rows).toHaveText(['ALI1', 'ALI2', 'ALI3']);
+  await expect(combo.locator('.vps-card-head .health-dot')).toHaveClass(/is-warn/);
+  await page.setViewportSize({ width: 1640, height: 1000 });
+  await page.locator('.node-layout').screenshot({ path: test.info().outputPath('combined.png'), animations: 'disabled' });
+  await page.locator('#step-tab-4').click();
+  await page.locator('#validateBtn').click();
+  await expect(page.locator('#validationStatus')).toContainText('结构检查通过');
+  await page.locator('#publishBtn').click();
+  await expect(page.locator('#subscriptionCardStatus')).toHaveText('● 已发布');
+  const published = await page.request.get(await page.locator('#subUrl').textContent());
+  expect(published.status()).toBe(200);
+  expect(await published.text()).toContain([
+    '- name: ALI', '  type: fallback', '  proxies:',
+    ...proxies.slice(0, 6).map(node => '  - ' + node.name),
+  ].join('\n'));
+  await page.locator('#step-tab-2').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.locator('#sortPanel')).toBeHidden();
+  await combo.evaluate(card => card.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await combo.screenshot({ path: test.info().outputPath('mobile.png'), animations: 'disabled' });
+  await combo.getByText('上移').click();
+  await expect(rows).toHaveText(['ALI1', 'ALI3', 'ALI2']);
+  await combo.getByText('设主用').first().click();
+  await expect(rows).toHaveText(['ALI3', 'ALI1', 'ALI2']);
+  const first = panel.locator('[data-card="ALI1"] .vps-name-input');
+  await first.fill('ALI-HK');
+  await first.press('Enter');
+  await waitForSaved(page);
+  await expect(rows).toHaveText(['ALI3', 'ALI-HK', 'ALI2']);
+  await combo.getByLabel('把 ALI2 移出该 VPS 组').click();
+  await expect(add.locator('option')).toHaveText(['＋ 添加 VPS 组…', 'ALI2', 'Hw']);
+  await panel.locator('[data-card="ALI-HK"]').getByText('拆分').click();
+  await waitForSaved(page);
+  await expect(rows).toHaveText(['ALI3']);
+  await combo.getByText('拆分').click();
+  await waitForSaved(page);
+  await expect(combo).toHaveCount(0);
+  await expect(panel.locator('.vps-card')).toHaveCount(3);
+  tracker.assertClean();
+});

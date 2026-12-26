@@ -279,7 +279,7 @@ def sanitize_dual_protocol_groups(all_proxies, groups):
     used = set()
     result = []
     for group in groups or []:
-        if not isinstance(group, dict):
+        if not isinstance(group, dict) or "subgroups" in group:
             continue
         name = str(group.get("name") or "").strip()
         members = []
@@ -312,6 +312,21 @@ def plan_dual_protocol_groups(all_proxies, priority="udp", explicit_groups=None)
     else:
         vps_groups = sanitize_dual_protocol_groups(all_proxies, explicit_groups)
     group_of = {member: name for name, members in vps_groups for member in members}
+    # 保留原组供链式代理等显式引用。组合按机器顺序展开节点，让 mihomo 直接探测每个协议，
+    # 某台机器所有协议都不可用时再切换到下一台。组合不能再被其他组合引用。
+    leaves = dict(vps_groups)
+    claimed = set()
+    for group in explicit_groups or []:
+        if not isinstance(group, dict) or "subgroups" not in group:
+            continue
+        name = str(group.get("name") or "").strip()
+        children = [child for child in dict.fromkeys(group["subgroups"]) if child in leaves and child not in claimed]
+        if not name or len(children) < 2:
+            continue
+        members = [member for child in children for member in leaves[child]]
+        vps_groups.append((name, members))
+        claimed.update(children)
+        group_of.update(dict.fromkeys(members, name))
 
     # 顺序统一由节点列表决定：VPS 组出现在它第一个成员的位置（节点页“排序”窗口按这个规则写入节点顺序）。
     auto_members = []
@@ -332,7 +347,7 @@ def plan_dual_protocol_groups(all_proxies, priority="udp", explicit_groups=None)
     taken = {str(proxy.get("name")) for proxy in all_proxies} | RESERVED_GROUP_NAMES
     if explicit_groups is not None:
         # 用户确认的组名可能恰好是「单协议节点」，子分组需要避开；自动建议已预先避开。
-        taken |= set(group_of.values())
+        taken |= set(members_of)
     single_name = _single_protocol_group_name(taken)
     return vps_groups, auto_members, auto_members + [single_name], (single_name, paired_nodes)
 

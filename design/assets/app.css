@@ -656,8 +656,24 @@ html.dark .b-trojan { background: rgba(244,114,182,.12); color: #f472b6; border-
 }
 .vps-banner-text { flex: 1; min-width: 220px; font-size: 13px; }
 /* 与单节点卡片同宽 */
-.vps-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 14px; align-items: start; }
+.vps-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(255px, 100%), 1fr)); gap: 14px; align-items: start; }
 .vps-card { padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); }
+/* 跨 VPS 的组合单独放在各台 VPS 上方，组内从左到右、窄屏从上到下回落。 */
+.vps-combo-panel { background: rgba(99,102,241,.04); border-color: rgba(99,102,241,.23); }
+.vps-combo-panel .vps-head { margin-bottom: 0; }
+.vps-combined { margin-top: 12px; }
+.vps-combined .vps-card-head { flex-wrap: wrap; margin-bottom: 0; }
+.vps-combined .vps-add-select { width: auto; max-width: min(230px, 100%); margin: 0 0 0 auto; }
+.vps-combined .vps-add-select + .chip-btn.danger { margin-left: 0; }
+.vps-combo-members { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr)); gap: 10px; margin-top: 10px; }
+.vps-combo-members .vps-member { padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px; background: rgba(148,163,184,.05); }
+.vps-combo-members .vps-member.drop-target { border-color: var(--accent); }
+.sort-tag.combo, .vps-combined .vps-status.ok { color: var(--accent-2); background: rgba(99,102,241,.1); }
+@media (max-width: 640px) {
+  .vps-combined .vps-add-select { order: 1; width: 100%; max-width: none; }
+}
+.vps-caption { font-size: 12px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; margin: 6px 0 10px; }
+.vps-tools .chip-btn:disabled { opacity: .55; cursor: not-allowed; }
 .vps-card-head { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; }
 .vps-name-input {
   flex: 1 1 auto; width: 0; min-width: 60px; font: inherit; font-size: 14px; font-weight: 700; color: var(--text);
