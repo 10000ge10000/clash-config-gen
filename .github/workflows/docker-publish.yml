@@ -78,6 +78,8 @@ jobs:
             if curl -fsS http://127.0.0.1:18501/health >/dev/null; then break; fi
             sleep 1
           done
+          # 发布前检查镜像中的 FastAPI 首页，显式指定本机，避免访问线上站点。
+          UI_BASE_URL=http://127.0.0.1:8000 npx playwright test tests/production-smoke.spec.mjs
           npm run test:ui
 
       - name: 用待发布镜像的内核离线校验各协议和双协议回落配置
