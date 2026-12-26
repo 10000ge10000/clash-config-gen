@@ -2273,6 +2273,33 @@ class APITest(unittest.TestCase):
         # 从未设置过的键仍继承默认值（默认即 False）。
         self.assertFalse(merged["include_global_compat"])
 
+    def test_explicit_tolerance_and_profile_survive_draft_and_yaml_round_trip(self):
+        self._login()
+        sample = self._put_draft().json()["config"]["proxies"]
+        for profile, tolerance in (("minimal", 50), ("desktop-full", 0), ("openclash-router", 50)):
+            with self.subTest(profile=profile, tolerance=tolerance):
+                saved = self._put_draft({
+                    "proxies": sample,
+                    "global_config": {
+                        "generation_profile": profile, "url_test_tolerance": tolerance,
+                        "include_inbound_ports": True, "authentication": "example:demo",
+                    },
+                })
+                self.assertEqual(200, saved.status_code)
+                draft = self.client.get("/api/config").json()["config"]
+                self.assertEqual(tolerance, draft["global_config"]["url_test_tolerance"])
+                self.assertEqual(profile, draft["global_config"]["generation_profile"])
+                result = self.client.post("/api/validate", json=draft, headers=self._headers()).json()
+                self.assertTrue(result["ok"])
+                config = yaml.safe_load(result["yaml"])
+                self.assertEqual(tolerance, config["proxy-groups"][0]["tolerance"])
+                self.assertEqual(profile == "desktop-full", "port" in config)
+                self.assertEqual(profile == "desktop-full", "authentication" in config)
+                self.assertEqual(profile != "minimal", "Domestic" in result["all_targets"])
+                if profile == "minimal":
+                    self.assertEqual(["MATCH,Proxy"], config["rules"])
+                    self.assertNotIn("rule-providers", config)
+
     def test_dns_presets_carry_generation_mode(self):
         """DNS 预设必须连同 is_desktop/generation_profile 一起生效。"""
         from config_defaults import FULL_CLIENT_DNS_PRESET, OPENCLASH_ROUTER_SAFE_PRESET

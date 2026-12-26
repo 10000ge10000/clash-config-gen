@@ -2322,8 +2322,6 @@ if not st.session_state.get("ui_defaults_v3_applied"):
         st.session_state.global_config,
     )
     st.session_state["target_mode"] = target_mode_from_global_config(st.session_state.global_config)
-    if st.session_state.get("gc_url_test_tolerance") == 50:
-        del st.session_state["gc_url_test_tolerance"]
     st.session_state.ui_defaults_v3_applied = True
 
 WORKSPACE_TABS = {
@@ -2658,7 +2656,7 @@ with st.sidebar:
                 "切换灵敏度 tolerance (毫秒)",
                 min_value=0,
                 max_value=10000,
-                value=30 if int_global_config("url_test_tolerance", 30, minimum=0) == 50 else int_global_config("url_test_tolerance", 30, minimum=0),
+                value=int_global_config("url_test_tolerance", 30, minimum=0),
                 help="延迟差超过该值时才更倾向切换，值越小越灵敏。",
                 key="gc_url_test_tolerance",
             )

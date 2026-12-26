@@ -157,18 +157,24 @@ OPENCLASH_ROUTER_SAFE_PRESET = {
 }
 
 
+def generation_profile_of(config: dict, default: str = "desktop-full") -> str:
+    """旧版二选一开关优先于残留的桌面/路由模式，不能覆盖独立的 minimal 模式。"""
+    profile = config.get("generation_profile")
+    if profile == "minimal":
+        return profile
+    if "is_desktop" in config:
+        return "desktop-full" if config["is_desktop"] else "openclash-router"
+    return profile or default
+
+
 def migrate_global_defaults(global_config: dict, saved_global_config: dict) -> dict:
-    """把旧默认值迁移到当前推荐值，避免老账号继续显示旧 UI 默认。"""
+    """从原始设置判断用户选择，避免刚合并的默认值覆盖显式配置。"""
     migrated = dict(global_config)
-    if saved_global_config.get("url_test_tolerance") in (None, 50):
+    if saved_global_config.get("url_test_tolerance") is None:
         migrated["url_test_tolerance"] = 30
-    if (
-        not saved_global_config.get("target_mode_user_selected")
-        and "generation_profile" not in saved_global_config
-        and "is_desktop" not in saved_global_config
-    ):
-        migrated["generation_profile"] = "openclash-router"
-        migrated["is_desktop"] = False
+    profile = generation_profile_of(saved_global_config, default="openclash-router")
+    migrated["generation_profile"] = profile
+    migrated["is_desktop"] = profile == "desktop-full"
     return migrated
 
 
@@ -180,7 +186,7 @@ def apply_v2_global_defaults(global_config: dict, saved_global_config: dict) -> 
     """
     merged = dict(global_config)
     merged.update(saved_global_config or {})
-    merged = migrate_global_defaults(merged, saved_global_config)
+    merged = migrate_global_defaults(merged, saved_global_config or {})
     merged["optional_globals_v2"] = True
     return merged
 

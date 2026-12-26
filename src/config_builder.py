@@ -18,6 +18,7 @@ from clash_meta_gen import (
     plan_dual_protocol_groups,
     suggest_dual_protocol_groups,
 )
+from config_defaults import generation_profile_of
 from normalizer import (
     BUILTIN_PROXY_NAMES,
     find_proxy_cycles,
@@ -503,13 +504,6 @@ def build_config(
 
     if generation_profile == "minimal" and not is_no_base_rule_type(selected_rule_type):
         rules, rule_providers = ["MATCH,Proxy"], {}
-    elif generation_profile == "minimal":
-        rules, rule_providers = build_rules(
-            selected_rule_type,
-            custom_rules,
-            custom_rule_providers,
-            global_config.get("dustinwin_provider_targets", {}),
-        )
     else:
         rules, rule_providers = build_rules(
             selected_rule_type,
@@ -525,12 +519,9 @@ def build_config(
 
 def apply_generation_profile(global_config: dict[str, Any]) -> dict[str, Any]:
     config = dict(global_config or {})
-    if "is_desktop" in config:
-        profile = "desktop-full" if config.get("is_desktop", True) else "openclash-router"
-    else:
-        profile = config.get("generation_profile") or "desktop-full"
+    profile = generation_profile_of(config)
     config["generation_profile"] = profile
-    if profile == "openclash-router":
+    if profile in ("openclash-router", "minimal"):
         config.update({
             "include_global_compat": False,
             "include_inbound_ports": False,
@@ -544,20 +535,6 @@ def apply_generation_profile(global_config: dict[str, Any]) -> dict[str, Any]:
             "profile_store_fake_ip": False,
             "ntp_enable": False,
             "authentication": "",
-        })
-    if profile == "minimal":
-        config.update({
-            "include_global_compat": False,
-            "include_inbound_ports": False,
-            "include_controller": False,
-            "include_router_options": False,
-            "enable_core_options": False,
-            "enable_dns": False,
-            "enable_tun": False,
-            "enable_sniffer": False,
-            "ntp_enable": False,
-            "profile_store_selected": False,
-            "profile_store_fake_ip": False,
         })
     return config
 

@@ -1715,7 +1715,8 @@ test('V2 渲染性能回归：保存回包复用卡片、筛选只隐藏、全�
   await expect(panel.locator('[data-field-key="find_process_mode"]')).toBeVisible();
 
   // A 字段 change 后立即聚焦 B 输入：保存回包不得覆盖 B 的未提交输入、不得抢走焦点或改变分组展开状态。
-  await tolerance.fill('55');
+  // 50 曾被旧默认值迁移逻辑强制改回 30，应保留用户实际输入。
+  await tolerance.fill('50');
   const testUrl = panel.locator('[data-field-key="url_test_url"]');
   const originalTestUrl = await testUrl.inputValue();
   const toleranceSave = page.waitForResponse((item) => item.url() === `${baseURL}/api/config` && item.request().method() === 'PUT');
@@ -1725,7 +1726,7 @@ test('V2 渲染性能回归：保存回包复用卡片、筛选只隐藏、全�
   await page.keyboard.type('?perf=1');
   expect((await toleranceSave).status()).toBe(200);
   await waitForSaved(page);
-  expect(await state(page, () => window.v2State.config.global_config.url_test_tolerance)).toBe(55);
+  expect(await state(page, () => window.v2State.config.global_config.url_test_tolerance)).toBe(50);
   await expect(testUrl).toBeFocused();
   await expect(testUrl).toHaveValue(`${originalTestUrl}?perf=1`);
   expect(await state(page, () => window.v2State.config.global_config.url_test_url)).toBe(originalTestUrl);

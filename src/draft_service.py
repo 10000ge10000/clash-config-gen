@@ -340,7 +340,8 @@ def _safe_targets_for_draft(draft: dict, built: dict | None = None) -> tuple[lis
             for proxy in built.get("proxies", [])
             if isinstance(proxy, dict) and str(proxy.get("name") or "").strip()
         }
-        return sorted(set(BUILTIN_TARGETS) | group_names | proxy_names), []
+        # minimal 不生成 Domestic / Others，避免把不存在的目标展示为可选项。
+        return sorted({"DIRECT", "REJECT", "REJECT-DROP", "PASS"} | group_names | proxy_names), []
     except Exception:
         return sorted(fallback), ["策略组构建失败，已返回内置目标和当前节点名"]
 

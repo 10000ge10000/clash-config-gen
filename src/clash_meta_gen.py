@@ -137,7 +137,8 @@ def create_group(name, type_name, proxies_list, extra_proxies=None, url=None, in
     if url: group["url"] = url
     if interval: group["interval"] = interval
     if disable_udp: group["disable-udp"] = True
-    if tolerance and type_name == "url-test": group["tolerance"] = tolerance
+    if tolerance is not None and type_name == "url-test":
+        group["tolerance"] = tolerance
     return group
 
 # 基于 QUIC/UDP 传输的协议；其余协议（AnyTLS、VLESS、Trojan、SS 等）按 TCP 处理。
