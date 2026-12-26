@@ -2,6 +2,7 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import re
 import threading
 from collections import OrderedDict
@@ -799,6 +800,14 @@ async def api_login(request: Request):
     return await run_in_threadpool(_api_login_sync, request, body)
 
 
+def _json_flag(body: dict, key: str) -> bool:
+    """JSON 的字符串 "false" 在 Python 中为真，不能用 bool() 决定权限或会话期限。"""
+    value = body.get(key, False)
+    if not isinstance(value, bool):
+        raise HTTPException(status_code=400, detail=f"{key} 必须是布尔值")
+    return value
+
+
 def _api_login_sync(request: Request, body: dict) -> JSONResponse:
     client_ip = _auth_client_ip(request)
     username = body.get("username")
@@ -815,7 +824,7 @@ def _api_login_sync(request: Request, body: dict) -> JSONResponse:
     result = _try_login(
         username,
         password,
-        bool(body.get("remember")),
+        _json_flag(body, "remember"),
         client_ip,
     )
     if not result["ok"]:
@@ -929,6 +938,13 @@ def api_logout(request: Request):
     return response
 
 
+def _finite_json_number(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("JSON 数字超出范围")
+    return number
+
+
 async def _read_json_body(request: Request) -> dict:
     """读取 JSON 请求体，区分空请求与格式错误，并统一限制请求大小。
 
@@ -954,8 +970,9 @@ async def _read_json_body(request: Request) -> dict:
     if not raw.strip():
         raise HTTPException(status_code=400, detail="请求体不能为空，必须提交 JSON")
     try:
-        body = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        # 非有限值可以被 Python 默认解码器接受，但无法作为 JSON 响应回读，必须在写草稿前拒绝。
+        body = json.loads(raw.decode("utf-8"), parse_constant=_finite_json_number, parse_float=_finite_json_number)
+    except (ValueError, RecursionError) as exc:
         raise HTTPException(status_code=400, detail="请求体不是有效 JSON") from exc
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="JSON 顶层必须是对象")
@@ -1460,7 +1477,7 @@ async def api_nodes_health(request: Request):
     """节点健康检测：按已保存的草稿在服务器上真连测试，只返回每个节点 ok / down / skipped。"""
     user = await run_in_threadpool(_require_api_user_and_csrf, request)
     body = await _read_json_body(request)
-    force = bool(body.get("force")) if isinstance(body, dict) else False
+    force = _json_flag(body, "force")
     return await run_in_threadpool(_api_nodes_health_sync, user, force)
 
 
@@ -1720,7 +1737,7 @@ def _api_user_create_sync(username: str, body: dict) -> dict:
     password = body.get("password")
     if not isinstance(password, str) or not password:
         raise HTTPException(status_code=400, detail="密码不能为空")
-    is_admin = bool(body.get("is_admin", False))
+    is_admin = _json_flag(body, "is_admin")
     try:
         normalized_username = validate_new_user_credentials(username, password)
         created = create_user(normalized_username, password, is_admin=is_admin)

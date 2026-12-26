@@ -149,6 +149,21 @@ class APITest(unittest.TestCase):
         self.assertFalse(data["user"]["is_admin"])
         self.assertIn("csrf_token", data)
 
+    def test_json_flags_reject_string_values_before_side_effects(self):
+        with patch.object(api, "_try_login") as login:
+            result = self.client.post(
+                "/api/auth/login", headers={"Origin": "https://test.local"},
+                json={"username": "api-user", "password": "fixture", "remember": "false",
+                      "csrf_token": api.create_csrf_token("auth")},
+            )
+        self.assertEqual(400, result.status_code)
+        login.assert_not_called()
+        self._login()
+        with patch.object(api, "check_user_nodes") as check:
+            result = self.client.post("/api/nodes/health", headers=self._headers(), json={"force": "false"})
+        self.assertEqual(400, result.status_code)
+        check.assert_not_called()
+
     def test_login_rejects_untrusted_origin(self):
         self._login_form()
         # 上面的请求带了错误 origin 会被拒绝；这里单独验证
@@ -291,6 +306,17 @@ class APITest(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         saved = storage.get_user_config(1)
         self.assertEqual(2, saved["import_sources"][0]["node_count"])
+
+    def test_invalid_json_numbers_do_not_replace_a_readable_draft(self):
+        self._login()
+        saved = self._put_draft().json()["config"]
+        for number in ("NaN", "Infinity", "-Infinity", "1e999"):
+            result = self.client.put(
+                "/api/config", headers={**self._headers(), "Content-Type": "application/json"},
+                content='{"proxies":[],"global_config":{"url_test_tolerance":' + number + '}}',
+            )
+            self.assertEqual(400, result.status_code)
+        self.assertEqual(saved, self.client.get("/api/config").json()["config"])
 
     def test_put_draft_rejects_oversized_payload(self):
         self._login()
@@ -2594,6 +2620,12 @@ class APITest(unittest.TestCase):
             headers={"Origin": "https://test.local"},
             follow_redirects=False,
         )
+        bad_flag = self.client.post(
+            "/api/users/created-user", headers=self._headers(),
+            json={"password": "fixture-only", "is_admin": "false"},
+        )
+        self.assertEqual(400, bad_flag.status_code)
+        self.assertIsNone(storage.get_user_by_username("created-user"))
         response = self.client.post(
             "/api/users/created-user",
             json={"password": "password123"},
@@ -2601,6 +2633,7 @@ class APITest(unittest.TestCase):
         )
         self.assertEqual(200, response.status_code, response.text)
         self.assertTrue(response.json()["ok"])
+        self.assertFalse(response.json()["user"]["is_admin"])
 
         duplicate = self.client.post(
             "/api/users/created-user",
