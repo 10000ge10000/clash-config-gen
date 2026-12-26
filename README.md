@@ -18,14 +18,14 @@
 | onekey 适配 | 支持导入 `onekey.sh` 打印的 OpenClash YAML 节点片段 |
 | 手动节点 | 保留手动添加 SS、VLESS、VMess、TUIC、AnyTLS、Hysteria2、TrustTunnel 等节点 |
 | 增强分流 | 默认使用 DustinWin `mihomo-ruleset`，补全 AI、流媒体、国内外域名与 IP 规则 |
-| 规则自动更新 | OpenClash/mihomo 按订阅中的 `rule-providers.interval` 每周更新，服务端也会缓存一份规则集 |
+| 规则自动更新 | 客户端按各规则集的 `interval` 更新。服务端默认缓存上游规则集，更新失败时保留旧文件并重试 |
 | Docker 部署 | 使用 GHCR 镜像和 Docker Compose 运行，数据通过 volume 持久化 |
 | 自动构建 | 推送到 `main` 后由 GitHub Actions 自动构建并发布镜像 |
 
 ## 兼容范围
 
 - **协议**：可视化录入 Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC、TrustTunnel；YAML 导入支持 WireGuard。项目明确拒绝 `type: masque` 节点。
-- **内核**：镜像固定 Mihomo Meta `v1.19.33`，配置发布前执行真实 `mihomo -t`；镜像支持 AMD64、ARM64。
+- **内核**：镜像使用 [Dockerfile](Dockerfile) 中 `ARG MIHOMO_VERSION` 指定的 Mihomo Meta 正式版，支持 AMD64 和 ARM64。默认在发布前执行 `mihomo -t`。
 - **客户端**：OpenClash、Nikki、Clash Verge Rev、FlClash，以及其他支持对应 Mihomo 配置格式的客户端。
 
 ## 一键部署
@@ -116,7 +116,7 @@ docker compose up -d
 
 SQLite 已启用 WAL 模式，容器内进程以 uid 10001 运行，`data/` 下除 `app.db` 外还会出现 `app.db-wal`、`app.db-shm`：
 
-- 备份不要只拷贝 `app.db`，WAL 中尚未合并的数据会丢失。请使用 `sqlite3 app.db ".backup '/path/backup.db'"` 或 Python `sqlite3` 的 backup API（`deploy/oracle-1` 上的 `backup-db.sh` 用的就是 backup API，是安全的）。
+- 运行中备份请使用 `sqlite3 app.db ".backup '/path/backup.db'"` 或 Python 的 `sqlite3.Connection.backup()`。只复制主文件可能漏掉 WAL 中的事务。使用私有规则集时，也要备份 `ruleset/users/` 中的对应文件。
 - 在宿主机上直接操作数据库，请用 `docker exec clash-gen ...` 或以 uid 10001 身份执行（如 `sudo -u '#10001' sqlite3 ...`），避免以 root 打开后生成属 root 的 `-wal` / `-shm` 文件，导致容器内进程之后只读失败。
 - 入口脚本无法修正数据目录归属时会直接退出容器（而不是带着只读数据库继续运行），请按日志提示检查挂载目录权限。
 
@@ -128,7 +128,7 @@ SQLite 已启用 WAL 模式，容器内进程以 uid 10001 运行，`data/` 下�
 
 `ADMIN_PASSWORD` 为可选项：留空时不会创建管理员账号（已有数据库里的账号不受影响）；设置后首次启动会创建 `ADMIN_USERNAME` 对应账号。如果该用户名已被普通用户占用，不会自动提权；管理员已存在时也不会用它覆盖密码。创建完成后可以从 `.env` 中移除。部署后访问 Web 管理页面，使用该账号登录。勾选“保持登录 30 天”后，浏览器会保存 `HttpOnly` 会话 Cookie，服务端仅保存令牌摘要；退出登录或禁用用户会立即撤销对应会话。
 
-生成配置后，侧边栏会显示当前用户的订阅链接，格式如下：
+V2 顶栏的“订阅链接”可以查看当前用户的地址。首次发布前，访问该地址会返回 HTTP 409。
 
 ```text
 https://clash.910501.xyz/sub/用户自己的随机Token
@@ -136,15 +136,13 @@ https://clash.910501.xyz/sub/用户自己的随机Token
 
 ## 使用流程
 
-1. 启动 Docker 服务。
-2. 使用 `.env` 中的管理员账号登录。
-3. 开启公开注册后，新账号会以“待配置”状态创建；管理员可在侧边栏禁用用户或重置订阅 Token。
-4. 在“快速填入”中选择 `OpenClash/onekey YAML`。
-5. 粘贴 `onekey.sh` 输出的 OpenClash YAML 片段，或粘贴完整 `config.yaml`。
-6. 点击“导入节点”，节点会进入当前用户的配置列表。
-7. 按需调整手动节点、分流规则和全局配置。分流默认使用 DustinWin 规则集，也可以切回 lhie1 兼容规则。
-8. 在“生成与检查”中点击生成，配置会保存到数据库，订阅立即生效。
-9. 将侧边栏展示的订阅链接填入 OpenClash。
+1. 启动服务并访问站点根路径。使用管理员账号登录，或在已开启注册的部署中创建普通账号。
+2. 在“导入节点”选择“智能 YAML 导入”“订阅链接”或“分享链接”，粘贴内容并点击“导入节点”。V2 每份草稿最多 500 个节点，覆盖同名节点不占新增名额。全部重名时保留原输入，勾选覆盖后可以重试。
+3. 在“节点管理”核对节点和链式代理的上游，在“规则与全局”选择内置规则或“无基础规则”。旧版 lhie1 草稿保存时会迁移到内置规则。
+4. 在“校验与发布”点击“校验草稿”，检查生成的 YAML 和发布差异，再点击“发布当前草稿”。修改草稿会使上一次校验失效。只保存或校验草稿不会改变已发布订阅，即使切换了基础规则源。
+5. 从顶栏复制订阅链接，导入 OpenClash 或其他兼容客户端。
+
+升级时服务会自动为 SQLite 补充 `published_rule_type` 字段，记录发布时的规则来源。旧库仅保存了草稿来源，迁移时会根据已发布的规则列表识别成功发布且不含 `MATCH` 的自定义订阅。升级前建议按上文备份。如果工作台提示历史草稿损坏，请先恢复或备份原数据，确认覆盖后才会用当前可见内容替换草稿。
 
 订阅地址格式：
 
@@ -247,14 +245,14 @@ Streamlit 回滚后端不需要额外的公网 location。确认它只绑定本�
 | 规则集链接返回 503 | 服务端缓存尚未下载完成 | 等待后台更新完成，或检查容器网络能否访问 GitHub Release |
 | OpenClash 无法拉取订阅 | 反代配置错误 | 检查 Nginx 日志，确认 `/sub/` 返回 `application/x-yaml` |
 | 普通脚本测试返回 403 / Cloudflare 1010 | CDN 浏览器完整性检查拦截了默认脚本 User-Agent | 用 OpenClash、mihomo、浏览器或显式设置 User-Agent 测试；真实 OpenClash 拉取应返回 `application/x-yaml` |
-| 客户端只看到内置 Global | 订阅内容不是有效 YAML，或 YAML 缺少 `proxy-groups` | 重新在“生成与检查”中保存；新版本会拒绝继续提供没有策略组的坏配置 |
+| 客户端只看到内置 Global | 订阅内容不是有效 YAML，或缺少 `proxy-groups` | 在“校验与发布”检查节点、策略组和校验结果，修正后重新发布 |
 | OpenClash 报 mihomo 字段错误 | 节点字段不符合 mihomo 规范 | 生成器会先规范化节点，再调用 mihomo 内核校验；校验失败不会保存订阅 |
 | Streamlit 回滚入口无法正常交互 | 回滚反代未保留 WebSocket 升级头 | 切回 8501 时恢复 Streamlit 的 WebSocket 配置；V2 FastAPI 根页面不依赖该连接 |
 | **双 UI 并发编辑** | **整草稿最后写入覆盖** | **同一份草稿的多个浏览器标签/窗口会最后写入获胜**（与现有 Streamlit UI 行为一致）；README 已注明，避免多标签页冲突 |
 
 ## mihomo 内核校验
 
-Docker 镜像内置 mihomo，版本以 `Dockerfile` 中的 `ARG MIHOMO_VERSION` 为准（会自动更新，见下文）。点击“生成并检查配置文件”时，系统会先生成 YAML，再执行真实 mihomo 配置测试；只有测试通过才会写入数据库并对外发布订阅。Dockerfile 对 AMD64 和 ARM64 官方发布包分别执行固定 SHA256 校验。
+Dockerfile 对 AMD64 和 ARM64 的官方发布包分别执行固定 SHA256 校验。V2 默认在校验和发布时生成配置并运行内核检查。发布失败会保留上一份可用订阅。
 
 本地开发如果暂时没有安装 mihomo，可以显式关闭内核校验：
 
@@ -289,6 +287,7 @@ DRY_RUN=1 /opt/clash-config-gen/deploy/oracle-1/auto-update-mihomo.sh
 - **合并建议**：系统按 `server` 地址找出同时有 UDP 类和 TCP 类节点的 VPS，在卡片区上方提示“发现 N 台 VPS 可以合并”。点“开启并合并”（或开启后点“全部合并”）才会写入草稿，不会悄悄合并。建议的组名取节点名的公共前缀，例如 `Ali-1/HK-HY2` 和 `Ali-1/HK-AnyTLS` 建议为 `Ali-1/HK`；没有公共前缀时用 server 地址。server 比较时忽略大小写和 IPv6 方括号。
 - **卡片编辑**：每台 VPS 一张卡片，排第一的成员是“主用”，其余是“备用”。拖动成员或点“设主用”调整主备，成员行的“编辑”打开节点表单，点组名直接改名（不能与节点或其他组重名），点“移出”去掉成员，点“拆分”解散整组。用“添加节点到该组”或“新建 VPS 组”可以手动合并，server 地址不同的节点（例如一个写域名、一个写 IP）也能放进同一组。
 - **节点健康**：节点页里每个节点（包括 VPS 组里的成员）前面有一个小圆点。绿点表示可用，红点闪烁表示不可用；VPS 组标题上的圆点在主用可用时为绿色，主用不可用但备用还能用时为黄色（已回落），全部不可用时为红色；灰点表示正在检测或还没检测。检测在服务器上临时启动 mihomo，经每个节点真连固定的测试地址（`https://www.gstatic.com/generate_204`，5 秒超时），判定标准和客户端 url-test 一样。停在节点页时每 60 秒检测一次，也可以点右上角的「立即检测」。检测从部署服务器发出，只代表节点服务本身在运行，不代表你本地网络一定能连上。server 是本机、内网等地址的节点不检测，显示空心圆。IPv6 节点需要容器有 IPv6 出口，`deploy/oracle-1/docker-compose.yml` 已为默认网络开启 IPv6；如果部署环境没有 IPv6，纯 IPv6 节点会显示空心圆（未检测），不会误判为不可用。可用环境变量 `NODE_HEALTH_ENABLED=false` 关闭。
+- **链式代理**：节点之间直接循环引用会阻止发布。首选策略组成员可能形成循环时，校验会提示检查上游选择。健康检测使用策略组的首个可检测成员，遇到缺失的上游或循环时显示“未检测”，不会删掉上游改测直连。
 - **卡片内容**：VPS 组卡片和单节点卡片一样宽，只显示协议的 UDP / TCP，不显示地址、端口和来源；鼠标停在节点名上可以看到地址。
 - **客户端顺序窗口**：节点页右侧有一个只管排序的小窗口，每行是一个 VPS 组（标「VPS」）或一个单节点（标「单」），两者可以自由穿插。拖动行或点 ↑ ↓ 调整，窗口里从上到下就是 `Proxy`、AI Suite 等分组里的顺序，「单协议节点」入口固定在最后。鼠标移到某一行会高亮对应卡片，点一下会滚动到那张卡片。窗口宽度不足 1100 像素时收成标题旁的「排序」按钮，点开是从右侧滑出的抽屉。没开启双协议回落时窗口照样可用，这时每行都是单节点。
 - **排序规则**：排序结果直接写进节点列表的顺序，不新增字段。VPS 组出现在它第一个成员的位置，拖动 VPS 组时组内成员一起移动并保持相邻；上面的 VPS 卡片也按这个顺序排列。
@@ -346,8 +345,8 @@ DustinWin 的 `ai.mrs` 只覆盖 AI 服务本身的域名。Claude 网页版和�
 
 自动更新分两层：
 
-- 客户端更新：订阅 YAML 会写入 `rule-providers.interval: 604800`，OpenClash/mihomo 每 7 天自动更新规则集。
-- 服务端缓存：容器启动后会在后台下载规则集到 `ruleset/dustinwin/`，并按 `RULESET_UPDATE_INTERVAL` 周期刷新。
+- 客户端按各自的 `rule-providers.interval` 更新。默认上游规则每 7 天更新，随项目发布的补充名单每 24 小时检查一次。
+- 服务端启动后下载上游规则到 `ruleset/dustinwin/`，再按 `RULESET_UPDATE_INTERVAL` 全量刷新。下载失败的文件分别在 1 分钟、5 分钟、30 分钟后重试，之后每小时重试。MetaCubeX 的原始文件地址请求失败时，会尝试同仓库同分支的 GitHub Contents API。
 
 生成订阅时默认优先引用本服务缓存地址：
 
@@ -355,7 +354,7 @@ DustinWin 的 `ai.mrs` 只覆盖 AI 服务本身的域名。Claude 网页版和�
 https://你的域名/ruleset/dustinwin/ai.mrs
 ```
 
-如果缓存文件尚未下载完成，该接口会返回 `503`，不会生成空文件。已有缓存不会因为后续下载失败被覆盖。
+首次下载完成前，对应接口返回 HTTP 503。更新时先检查内容格式，默认还会用镜像内的 mihomo 解析 MRS。下载或校验失败时，旧缓存继续提供服务。
 
 相关环境变量：
 
@@ -365,13 +364,13 @@ https://你的域名/ruleset/dustinwin/ai.mrs
 | `RULESET_UPDATE_INTERVAL` | `604800` | 服务端缓存更新间隔，单位秒 |
 | `RULESET_CACHE_DIR` | `/app/ruleset/dustinwin` | 容器内规则集缓存目录 |
 
-如果你不想让订阅引用本服务缓存，可以把 `RULESET_CACHE_ENABLED=false`，订阅会直接引用 DustinWin GitHub Release 地址。
+关闭服务端缓存可设置 `RULESET_CACHE_ENABLED=false`。重新发布后，新配置会使用各规则集的上游地址，包括 DustinWin、MetaCubeX 和本仓库的补充名单。
 
 V2 上传的自定义规则集会保存为用户隔离的内容哈希版本，并以带当前订阅 Token 的 HTTP provider 写入订阅 YAML。规则集 URL 只允许对应用户的当前 Token 访问；重置 Token 后旧规则集 URL 和旧订阅立即失效，新订阅会物化为新 URL。草稿移除不会立即删除物理版本，发布成功后才会按“当前草稿引用 + 已发布 YAML 引用”安全清理旧版本；旧草稿中的 `./ruleset/<alias>.<ext>` 全局兼容路径保持可读且不会被迁移。
 
 ## onekey 协议兼容
 
-在 VPS 上运行 `x export`，把输出粘贴到“快速填入”的 YAML 导入即可，一次导入全部节点。输出首行带 `# onekey-export` 标记，此时默认勾选“覆盖同名节点”，同一台 VPS 重置凭据后重新导入会就地更新，节点顺序和策略组引用不变。节点名是 `<节点标识>-<协议>`，多台 VPS 不会冲突。
+在 VPS 上运行 `x export`，把输出粘贴到“智能 YAML 导入”中。首行带 `# onekey-export` 标记时，默认勾选“覆盖同名节点”。同一台 VPS 重置凭据后重新导入会就地更新，保留节点顺序和策略组引用。
 
 | 协议 | 已适配字段 |
 | --- | --- |
@@ -388,8 +387,8 @@ V2 上传的自定义规则集会保存为用户隔离的内容哈希版本，�
 
 - 节点必须包含 `name`、`type`、`server`、`port`。
 - 端口必须在 `1-65535` 范围内。
-- 重名节点默认跳过；勾选“覆盖同名节点”后就地替换。
-- 对部分 OpenClash 内核可能不支持的协议字段只提示警告，不擅自删除。
+- 重名节点默认跳过。勾选“覆盖同名节点”后就地替换。节点名称与实际生成的策略组或内核保留策略重名时需先改名。
+- 分享链接可识别 SS 的 IPv6、SIP002 末尾斜杠和常用 obfs、v2ray-plugin 参数，保留 VMess 的 TLS、SNI、H2、WebSocket 或 gRPC 配置。遇到不支持的 SS 插件参数时请使用 YAML。
 
 ### XHTTP 单流接收窗口
 
@@ -416,7 +415,7 @@ smux 会让吞吐下降（同机回环实测 Vision 从约 108 MB/s 降到约 34
 
 ## GitHub Actions
 
-项目内置 Docker 镜像发布工作流：
+推送主分支时，发布流程会运行后端测试、V2 和 Streamlit 浏览器回归，再用待发布镜像中的 mihomo 离线校验多协议和双协议回落样本。
 
 ```text
 .github/workflows/docker-publish.yml
@@ -427,7 +426,6 @@ smux 会让吞吐下降（同机回环实测 Vision 从约 108 MB/s 降到约 34
 | 触发方式 | 行为 |
 | --- | --- |
 | 推送到 `main` | 构建并发布 `main`、`latest`、`sha-*` 镜像标签 |
-| 推送 `v*` 标签 | 构建并发布对应版本镜像 |
 | 手动执行 workflow | 手动构建并发布镜像 |
 
 发布完成后，服务器只需要执行：
@@ -441,7 +439,7 @@ docker compose up -d
 
 ```text
 src/
-  api.py              # FastAPI 订阅接口
+  api.py              # FastAPI 工作台、订阅和管理接口
   web_app.py          # Streamlit Web UI
   storage.py          # SQLite 持久化
   auth.py             # 用户认证与密码哈希
@@ -449,12 +447,12 @@ src/
   config_builder.py   # Clash 配置生成与校验
   config_defaults.py  # Web 与配置生成流程共享的 OpenClash 默认配置
   clash_meta_gen.py   # 策略组生成逻辑
-  node_builder.py     # **新增** 节点构建逻辑（build_manual_node + NODE_FORM_SCHEMA），供前端表单渲染 + 后端校验共用单一事实来源
+  node_builder.py     # 节点表单和手动构建逻辑
 
 docker-compose.yml           # 开发/自建模板（本地 build，非生产部署文件）
 docker-compose.prod.yml      # 使用 GHCR 镜像的部署示例，镜像标签由 IMAGE_TAG 指定
 deploy/oracle-1/             # 作者生产环境（Oracle1）的 compose，仅供参考
-design/                      # V2 界面静态原型（/v2 路径在线预览）
+design/                      # V2 工作台，FastAPI 的 / 和 /v2 共用此入口
 .github/workflows/           # GitHub Actions 构建发布流程
 ```
 
