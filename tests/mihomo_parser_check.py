@@ -11,6 +11,8 @@ fixture，不发起网络连接，也不包含真实凭据。
 from __future__ import annotations
 
 import argparse
+import base64
+import json
 import os
 import shutil
 import subprocess
@@ -20,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from importers import parse_proxy_yaml
 from node_builder import build_manual_node
 
 
@@ -124,6 +127,33 @@ def _build_fixture_nodes() -> list[dict]:
             },
         )
     )
+    nodes.append(build_manual_node("anytls", {**_common("AnyTLS"), "anytls_password": PASSWORD}))
+    for alpn in ("h2", "h3"):
+        nodes.append(build_manual_node("trusttunnel", {
+            **_common(f"TrustTunnel-{alpn}"), "trusttunnel_username": "demo", "trusttunnel_password": PASSWORD,
+            "trusttunnel_quic": alpn == "h3", "trusttunnel_alpn": alpn,
+        }))
+    nodes.append(build_manual_node("vless", {
+        **_common("VLESS-XHTTP"), "node_uuid": UUID, "vless_network": "xhttp", "vless_tls": True,
+        "vless_servername": "example.test", "vless_xhttp_path": "/demo", "vless_xhttp_window": str(8 << 20),
+    }))
+
+    # 从分享链接走一次实际导入，覆盖与手动录入不同的字段转换。
+    vmess = {"v": "2", "ps": "VMess-H2-link", "add": "127.0.0.1", "port": 443, "id": UUID,
+             "net": "h2", "tls": "tls", "host": "cdn.example.test", "sni": "sni.example.test", "path": "/rpc"}
+    ss = base64.urlsafe_b64encode(f"aes-128-gcm:{PASSWORD}".encode()).decode().rstrip("=")
+    links = [
+        "vmess://" + base64.b64encode(json.dumps(vmess).encode()).decode(),
+        f"ss://{ss}@[::1]:8388/?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dexample.test#SS-IPv6",
+        f"ss://{ss}@127.0.0.1:8388/?plugin=v2ray-plugin%3Bmode%3Dwebsocket%3Btls%3Bhost%3Dexample.test#SS-WS",
+        f"trojan://{PASSWORD}@127.0.0.1:443?type=ws&host=cdn.example.test&path=%2Fws#Trojan-WS-link",
+        f"vless://{UUID}@127.0.0.1:443?type=http&security=tls&host=example.test&path=%2Fh2#VLESS-H2-link",
+        f"tuic://{UUID}:{PASSWORD}@127.0.0.1:443?alpn=h3,h3-29&udp_relay_mode=quic#TUIC-link",
+    ]
+    imported, warnings = parse_proxy_yaml("\n".join(links))
+    if warnings or len(imported) != len(links):
+        raise ValueError("分享链接样例转换时出现警告或节点缺失")
+    nodes.extend(imported)
     return nodes
 
 
@@ -156,10 +186,11 @@ def main() -> int:
         config_path = Path(temp_dir, "config.yaml")
         config_path.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False), encoding="utf-8")
         result = subprocess.run(
-            [binary, "-t", "-f", str(config_path)],
+            [binary, "-t", "-d", temp_dir, "-f", str(config_path)],
             check=False,
             capture_output=True,
             text=True,
+            timeout=30,
         )
         if result.returncode:
             print(result.stdout, end="")

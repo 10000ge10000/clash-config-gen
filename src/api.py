@@ -46,6 +46,8 @@ from config_defaults import (
 )
 from diagnostics import build_subscription_diagnostics
 from draft_service import (
+    MAX_DRAFT_PROXIES,
+    MAX_PROXY_NAME_LENGTH,
     _build_draft_config,
     _config_stats,
     _draft_meta_warnings,
@@ -1116,7 +1118,9 @@ async def api_import(request: Request):
 
 
 def _api_import_sync(body: dict) -> dict:
-    mode = str((body.get("mode") or "yaml").strip().lower())
+    if "mode" in body and not isinstance(body["mode"], str):
+        raise HTTPException(status_code=400, detail="导入方式必须是字符串")
+    mode = (body.get("mode") or "yaml").strip().lower()
     content = str(body.get("content") or "")
     url = str(body.get("url") or "")
     name = str(body.get("name") or "").strip() or "未命名来源"
@@ -1189,6 +1193,8 @@ def _api_import_sync(body: dict) -> dict:
             continue
         new_proxies.append(proxy)
 
+    # 先校验合并后的数量，同名覆盖不占新增名额。避免导入看似成功，下一步却无法保存草稿。
+    _check_node_limits(len(existing) + len(new_proxies), new_proxies + replacing_proxies)
     tagged_proxies, source_dict = tag_import_source(name, source_type, new_proxies + replacing_proxies)
     return {
         "ok": True,
@@ -1200,6 +1206,13 @@ def _api_import_sync(body: dict) -> dict:
         "skipped": skipped,
         "warnings": import_warnings,
     }
+
+
+def _check_node_limits(total: int, nodes: list[dict]) -> None:
+    if total > MAX_DRAFT_PROXIES:
+        raise HTTPException(status_code=413, detail=f"合并后共 {total} 个节点，超过上限 {MAX_DRAFT_PROXIES}")
+    if any(len(str(node.get("name") or "")) > MAX_PROXY_NAME_LENGTH for node in nodes):
+        raise HTTPException(status_code=400, detail=f"节点名称不能超过 {MAX_PROXY_NAME_LENGTH} 个字符")
 
 
 @app.post("/api/node/build")
@@ -1235,6 +1248,7 @@ def _api_node_build_sync(user: dict, body: dict) -> dict:
     requested_name = str(node.get("name") or "").strip()
     if requested_name in existing_names:
         raise HTTPException(status_code=409, detail="节点名称已存在，请使用不同名称")
+    _check_node_limits(len(existing_proxies) + 1, [node])
     return {"ok": True, "node": node}
 
 

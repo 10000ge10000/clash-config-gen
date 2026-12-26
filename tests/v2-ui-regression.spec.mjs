@@ -1827,11 +1827,14 @@ proxies:
   expect(after.node.password).toBe('new-password');
 
   // 没有标记时保持原有行为：重名跳过
+  const beforeSkip = await state(page, () => window.v2State.dirtyGeneration);
   await input.fill(exportYaml('203.0.113.9', 'ignored').replace('# onekey-export schema=1 core=v1.19.33\n', ''));
   await expect(replace).not.toBeChecked();
   await page.locator('#importBtn').click();
   await expect(page.locator('#importSummary')).toContainText('跳过 2 个', { timeout: 15_000 });
-  expect((await nodeByName('OneKeyE2E-ss')).node.server).toBe('203.0.113.8');
+  expect(await nodeByName('OneKeyE2E-ss')).toEqual(after);
+  expect(await state(page, () => window.v2State.dirtyGeneration)).toBe(beforeSkip);
+  await expect(input).toHaveValue(/203\.0\.113\.9/);
 
   // Reality 字段和 XHTTP 字段都要出现，保存后节点不丢内容；无 flow 的节点也一样
   await page.locator('#step-tab-2').click();

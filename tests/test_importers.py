@@ -1,3 +1,5 @@
+import base64
+import json
 import unittest
 import socket as system_socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -6,6 +8,86 @@ from unittest.mock import Mock, patch
 import importers
 from normalizer import parse_strict_port
 import requests
+
+
+def _b64(text):
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+class ShareLinkTest(unittest.TestCase):
+    def test_ss_sip002_and_legacy_ipv6_keep_credentials_and_port(self):
+        credentials = "aes-128-gcm:p@ss:/+"
+        for uri in (
+            f"ss://{_b64(credentials)}@[2001:db8::1]:8388/#IPv6",
+            "ss://aes-128-gcm:p%40ss%3A%2F%2B@[2001:db8::1]:8388?uot=1#IPv6",
+            f"ss://{_b64(credentials + '@[2001:db8::1]:8388')}#IPv6",
+        ):
+            with self.subTest(variant=uri.index("#")):
+                parsed = importers.parse_share_link(uri)
+                self.assertEqual(("IPv6", "2001:db8::1", 8388), (parsed["name"], parsed["server"], parsed["port"]))
+                self.assertEqual(("aes-128-gcm", "p@ss:/+"), (parsed["cipher"], parsed["password"]))
+                self.assertEqual("uot=1" in uri, parsed.get("udp-over-tcp", False))
+
+    def test_ss_plugin_is_preserved_or_explicitly_rejected(self):
+        uri = f"ss://{_b64('aes-128-gcm:demo')}@example.test:8388/?plugin="
+        obfs = importers.parse_share_link(uri + "obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dcdn.example.test")
+        self.assertEqual("obfs", obfs["plugin"])
+        self.assertEqual({"mode": "http", "host": "cdn.example.test"}, obfs["plugin-opts"])
+        ws = importers.parse_share_link(uri + "v2ray-plugin%3Bmode%3Dwebsocket%3Btls%3Bhost%3Dcdn.example.test%3Bpath%3D%2Fws")
+        self.assertEqual("v2ray-plugin", ws["plugin"])
+        self.assertEqual({"mode": "websocket", "tls": True, "host": "cdn.example.test", "path": "/ws"}, ws["plugin-opts"])
+        with self.assertRaisesRegex(ValueError, "插件"):
+            importers.parse_share_link(uri + "unknown-plugin")
+
+    def test_ss_invalid_port_is_not_replaced_by_default(self):
+        for address in ("host", "host:", "host:0", "host:65536", "host:+443", "[2001:db8::1]", "host:443/extra"):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                importers.parse_share_link(f"ss://{_b64('aes-128-gcm:demo')}@{address}")
+
+    def test_vmess_transport_survives_subscription_decoding(self):
+        # 对照 MetaCubeX/mihomo #2738，H2 的 host 必须是列表，不能只写 servername。
+        for network, key, expected in (
+            ("h2", "h2-opts", {"host": ["cdn.example.test"], "path": "/rpc"}),
+            ("http", "h2-opts", {"host": ["cdn.example.test"], "path": "/rpc"}),
+            ("ws", "ws-opts", {"headers": {"Host": "cdn.example.test"}, "path": "/rpc"}),
+            ("grpc", "grpc-opts", {"grpc-service-name": "/rpc"}),
+        ):
+            info = {
+                "v": "2", "ps": "演示", "add": "server.example.test", "port": "443",
+                "id": "123e4567-e89b-12d3-a456-426614174000", "net": network, "host": "cdn.example.test",
+                "path": "/rpc", "tls": "tls", "sni": "sni.example.test", "alpn": "h2,http/1.1",
+            }
+            with self.subTest(network=network):
+                nodes, _ = importers.parse_proxy_yaml(_b64("vmess://" + _b64(json.dumps(info))))
+                node = nodes[0]
+                self.assertEqual("h2" if network == "http" else network, node["network"])
+                self.assertEqual(expected, node[key])
+                self.assertTrue(node["tls"])
+                self.assertEqual("sni.example.test", node["servername"])
+                self.assertEqual(["h2", "http/1.1"], node["alpn"])
+
+    def test_trojan_ws_and_grpc_use_transport_options(self):
+        base = "trojan://demo@[2001:db8::1]?sni=sni.example.test&alpn=h2,http%2F1.1&fp=chrome&"
+        ws = importers.parse_share_link(base + "type=ws&host=cdn.example.test&path=%2Fchat")
+        self.assertEqual(("2001:db8::1", 443, "ws"), (ws["server"], ws["port"], ws["network"]))
+        self.assertEqual({"headers": {"Host": "cdn.example.test"}, "path": "/chat"}, ws["ws-opts"])
+        self.assertEqual(["h2", "http/1.1"], ws["alpn"])
+        self.assertEqual("chrome", ws["client-fingerprint"])
+        grpc = importers.parse_share_link(base + "type=grpc&serviceName=ping")
+        self.assertEqual({"grpc-service-name": "ping"}, grpc["grpc-opts"])
+
+    def test_vless_http_and_tuic_multiple_alpn(self):
+        node = importers.parse_share_link("vless://id@example.test:443?type=http&path=%2Fh2&host=cdn.example.test")
+        self.assertEqual("h2", node["network"])
+        self.assertEqual({"path": "/h2", "host": ["cdn.example.test"]}, node["h2-opts"])
+        tuic = importers.parse_share_link("tuic://id:demo@example.test:443?alpn=h3,h3-29&udp_relay_mode=quic")
+        self.assertEqual(["h3", "h3-29"], tuic["alpn"])
+        self.assertEqual("quic", tuic["udp-relay-mode"])
+
+    def test_valid_yaml_wins_even_with_a_broken_link_on_the_same_page(self):
+        text = "vmess://invalid\nproxies:\n- {name: OK, type: trojan, server: example.test, port: 443, password: demo}"
+        nodes, _ = importers.parse_proxy_yaml(text)
+        self.assertEqual("OK", nodes[0]["name"])
 
 
 class ImportSecurityTest(unittest.TestCase):

@@ -23,6 +23,7 @@ from normalizer import normalize_proxies
 
 
 MAX_DRAFT_PROXIES = 500
+MAX_PROXY_NAME_LENGTH = 128
 BUILTIN_TARGETS = (
     "DIRECT",
     "REJECT",
@@ -140,8 +141,8 @@ def _normalize_draft(body: dict, saved_config: dict | None = None) -> tuple[dict
         proxy_name = str(raw_proxy.get("name") or "").strip()
         if not proxy_name:
             raise HTTPException(status_code=400, detail=f"第 {index} 个节点 name 不能为空")
-        if len(proxy_name) > 128:
-            raise HTTPException(status_code=400, detail=f"第 {index} 个节点 name 长度不能超过 128 字符")
+        if len(proxy_name) > MAX_PROXY_NAME_LENGTH:
+            raise HTTPException(status_code=400, detail=f"第 {index} 个节点 name 长度不能超过 {MAX_PROXY_NAME_LENGTH} 字符")
         raw_proxies.append(raw_proxy)
 
     normalized_proxies, proxy_warnings, proxy_errors = normalize_proxies(raw_proxies)

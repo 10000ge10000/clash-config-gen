@@ -319,6 +319,28 @@ class APITest(unittest.TestCase):
         )
         self.assertEqual(400, response.status_code)
 
+    def test_import_and_manual_add_check_final_draft_limits(self):
+        self._login()
+        existing = [{"name": f"node-{i}"} for i in range(draft_service.MAX_DRAFT_PROXIES)]
+        body = {"existing_proxies": existing, "mode": "share", "content": "trojan://demo@example.test:443#new"}
+        for change, expected in (
+            ({}, 413),
+            ({"mode": ["share"]}, 400),
+            ({"existing_proxies": [], "content": body["content"] + "a" * 128}, 400),
+            ({"content": "trojan://demo@example.test:443#node-0", "on_conflict": "replace"}, 200),
+        ):
+            response = self.client.post("/api/import", json={**body, **change}, headers=self._headers())
+            self.assertEqual(expected, response.status_code)
+            if expected == 200:
+                self.assertEqual(["node-0"], response.json()["replaced"])
+        fields = {"node_name": "new", "node_server": "example.test", "node_port": 443, "node_password": "demo"}
+        response = self.client.post(
+            "/api/node/build", headers=self._headers(),
+            json={"type": "trojan", "fields": fields, "existing_proxies": existing},
+        )
+        self.assertEqual(413, response.status_code)
+        self.assertEqual([], storage.get_user_config(1)["proxies"])
+
     def test_import_share_link(self):
         self._login()
         response = self.client.post(
@@ -326,7 +348,7 @@ class APITest(unittest.TestCase):
             json={"mode": "share", "url": "vmess://invalid-share-link", "existing_proxies": []},
             headers=self._headers(),
         )
-        self.assertIn(response.status_code, (200, 400))
+        self.assertEqual(400, response.status_code)
 
     def test_import_rejects_invalid_ports_without_skipping_or_truncating(self):
         self._login()

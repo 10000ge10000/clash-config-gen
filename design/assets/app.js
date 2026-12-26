@@ -4416,8 +4416,22 @@
       };
       var result = await apiRequest("/api/import", { method: "POST", body: body });
       if (isStale(epoch)) return;
+      if (stableStringify(body.existing_proxies) !== stableStringify(state.config.proxies)) {
+        showToast("导入期间节点列表已变化，请确认后重新导入", "error");
+        return;
+      }
       var incoming = Array.isArray(result.proxies) ? result.proxies : [];
       var replacing = Array.isArray(result.replaced_proxies) ? result.replaced_proxies : [];
+      var skipped = Array.isArray(result.skipped) ? result.skipped.length : 0;
+      var warnings = Array.isArray(result.warnings) ? result.warnings.length : 0;
+      var summary = "本次导入 " + incoming.length + " 个节点；覆盖 " + replacing.length + " 个；跳过 " + skipped + " 个；警告 " + warnings + " 条";
+      if (!incoming.length && !replacing.length) {
+        // 全部重名时不创建空来源、不改动草稿，保留输入便于勾选覆盖后重试。
+        setText("importSummary", summary);
+        renderImportMessages(result);
+        showToast("没有新增节点，已跳过 " + skipped + " 个同名节点", "info");
+        return;
+      }
       var emptiedSourceIds = applyReplacedProxies(replacing);
       state.config.proxies = state.config.proxies.concat(incoming);
       if (result.source && isObject(result.source)) {
@@ -4438,9 +4452,7 @@
       renderBlock("pills");
       renderStats();
       renderImport();
-      var skipped = Array.isArray(result.skipped) ? result.skipped.length : 0;
-      var warnings = Array.isArray(result.warnings) ? result.warnings.length : 0;
-      setText("importSummary", "本次导入 " + incoming.length + " 个节点；覆盖 " + replacing.length + " 个；跳过 " + skipped + " 个；警告 " + warnings + " 条");
+      setText("importSummary", summary);
       if (warnings) showToast("导入完成，存在 " + warnings + " 条警告", "info");
       else showToast("导入完成，新增 " + incoming.length + " 个，覆盖 " + replacing.length + " 个节点", "info");
       renderImportMessages(result);
@@ -4460,7 +4472,7 @@
   // 就地替换同名节点，顺序不变，策略组按名称引用也就不会失效。
   // 返回替换后不再有节点的旧来源 id，这些来源要从列表里去掉。
   function applyReplacedProxies(replacing) {
-    var byName = {};
+    var byName = Object.create(null);
     replacing.forEach(function (node) { byName[String(node.name)] = node; });
     var oldSourceIds = [];
     state.config.proxies = state.config.proxies.map(function (node) {

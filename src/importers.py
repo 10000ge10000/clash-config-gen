@@ -284,9 +284,8 @@ def parse_proxy_yaml(raw_text: str) -> tuple[list[dict[str, Any]], list[str]]:
             _raise_if_html_response(candidate)
             # 同时有链接和 YAML（整页复制）时取 YAML：smux、ECH 这些字段链接里没有
             has_yaml_nodes = re.search(r"(?m)^\s*(?:proxies:\s*$|- name:|- \{)", candidate) is not None
-            uri_proxies = _parse_uri_lines(candidate)
-            if uri_proxies and not has_yaml_nodes:
-                warnings.append(f"已按 URI 订阅列表解析: {label}")
+            uri_proxies = [] if has_yaml_nodes else _parse_uri_lines(candidate)
+            if uri_proxies:
                 return validate_proxies(uri_proxies)
 
             normalized = _extract_yaml_candidate(candidate)
@@ -378,9 +377,10 @@ def validate_proxies(proxies: list[Any]) -> tuple[list[dict[str, Any]], list[str
 
 def parse_share_link(share_link: str) -> dict[str, Any]:
     """解析常见单条分享链接，作为手动导入的补充能力。"""
-    if share_link.strip().startswith("tt://?"):
-        return parse_trusttunnel(share_link.strip())
-    parsed = urlparse(share_link.strip())
+    share_link = share_link.strip()
+    if share_link.startswith("tt://?"):
+        return parse_trusttunnel(share_link)
+    parsed = urlparse(share_link)
     protocol = parsed.scheme.lower()
     if protocol == "ss":
         proxy = _parse_ss(parsed, share_link)
@@ -584,28 +584,104 @@ def _query(parsed) -> dict[str, str]:
 
 
 def _parse_ss(parsed, original: str) -> dict[str, Any]:
-    raw = original[len("ss://") :].split("#", 1)[0]
+    # SIP002 的末尾斜杠、插件参数和备注都不属于端口。旧版则整体编码到 Base64。
+    raw = original[len("ss://") :].partition("#")[0].partition("?")[0]
     if "@" in raw:
         userinfo, hostport = raw.rsplit("@", 1)
-        try:
-            method_password = base64.urlsafe_b64decode(_pad_base64(userinfo)).decode("utf-8")
-        except Exception:
-            method_password = unquote(userinfo)
-        method, password = method_password.split(":", 1)
+        method_password = unquote(userinfo)
+        if ":" not in method_password:
+            method_password = base64.b64decode(_pad_base64(method_password), altchars=b"-_", validate=True).decode()
     else:
-        decoded = base64.urlsafe_b64decode(_pad_base64(raw)).decode("utf-8")
+        decoded = base64.b64decode(_pad_base64(unquote(raw)), altchars=b"-_", validate=True).decode()
         method_password, hostport = decoded.rsplit("@", 1)
-        method, password = method_password.split(":", 1)
-    server, port = hostport.split(":", 1)
-    return {
+    method, password = method_password.split(":", 1)
+    server, port = _split_host_port(hostport.removesuffix("/"), None)
+    proxy = {
         "name": f"ss-{server}",
         "type": "ss",
         "server": server,
-        "port": parse_strict_port(port),
+        "port": port,
         "cipher": method,
         "password": password,
         "udp": True,
     }
+    params = _query(parsed)
+    if _query_bool(params, ("udp-over-tcp", "uot")):
+        proxy["udp-over-tcp"] = True
+    if params.get("plugin"):
+        proxy["plugin"], proxy["plugin-opts"] = _ss_plugin(params["plugin"])
+    return proxy
+
+
+def _ss_plugin(value: str) -> tuple[str, dict[str, Any]]:
+    """只转换内核支持的插件选项，无法表示的参数交给用户用 YAML 指定。"""
+    name, *items = value.split(";")
+    options = {}
+    for item in items:
+        key, sep, val = item.partition("=")
+        if key:
+            options[key] = val if sep else "true"
+    if name in {"obfs-local", "simple-obfs", "obfs"} and options.keys() <= {"obfs", "obfs-host"}:
+        if options.get("obfs") in {"tls", "http"}:
+            result = {"mode": options["obfs"]}
+            if options.get("obfs-host"):
+                result["host"] = options["obfs-host"]
+            return "obfs", result
+    if name == "v2ray-plugin" and options.keys() <= {"mode", "host", "path", "tls", "mux"}:
+        if options.get("mode", "websocket") == "websocket":
+            result = {"mode": "websocket"}
+            for key in ("host", "path"):
+                if options.get(key):
+                    result[key] = options[key]
+            for key in ("tls", "mux"):
+                if key in options:
+                    flag = _query_bool(options, (key,))
+                    if flag is None:
+                        raise ValueError("SS 插件开关参数无效，请检查链接或改用 YAML")
+                    result[key] = flag
+            return "v2ray-plugin", result
+    raise ValueError("该 SS 插件或插件参数暂不支持，请改用 YAML 导入")
+
+
+def _alpn_values(value: str | list[str]) -> list[str]:
+    items = value.split(",") if isinstance(value, str) else value
+    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+        raise ValueError("ALPN 必须是逗号分隔的字符串或字符串列表")
+    return [item.strip() for item in items if item.strip()]
+
+
+def _set_share_transport(proxy: dict, params: dict, network: str) -> None:
+    """把链接里的传输参数写入对应容器，Host 与证书用的服务器名称分别保存。"""
+    network = network.lower()
+    path = params.get("path") or "/"
+    host = params.get("host")
+    proxy["network"] = network
+    if network in {"ws", "httpupgrade"}:
+        opts = {"path": path}
+        if host:
+            opts["headers"] = {"Host": host}
+        if network == "httpupgrade":
+            proxy["network"] = "ws"
+            opts["v2ray-http-upgrade"] = True
+        proxy["ws-opts"] = opts
+    elif network == "h2":
+        proxy["h2-opts"] = {"path": path}
+        if host:
+            proxy["h2-opts"]["host"] = [host]
+    elif network == "http":
+        proxy["http-opts"] = {"path": [path]}
+        if host:
+            proxy["http-opts"]["headers"] = {"Host": [host]}
+    elif network == "grpc":
+        service = params.get("serviceName") or params.get("path")
+        if service:
+            proxy["grpc-opts"] = {"grpc-service-name": service}
+    elif network == "xhttp":
+        opts = {"path": path}
+        for key in ("host", "mode"):
+            if params.get(key):
+                opts[key] = params[key]
+        proxy["xhttp-opts"] = opts
 
 
 def _parse_trojan(parsed) -> dict[str, Any]:
@@ -622,25 +698,44 @@ def _parse_trojan(parsed) -> dict[str, Any]:
     }
     if "sni" in params:
         proxy["sni"] = params["sni"]
+    if params.get("type"):
+        _set_share_transport(proxy, params, params["type"])
+    if params.get("alpn"):
+        proxy["alpn"] = _alpn_values(params["alpn"])
+    if params.get("fp"):
+        proxy["client-fingerprint"] = params["fp"]
     return proxy
 
 
 def _parse_vmess(share_link: str) -> dict[str, Any]:
     payload = share_link[len("vmess://") :].strip()
     info = json.loads(base64.urlsafe_b64decode(_pad_base64(payload)).decode("utf-8"))
+    if not isinstance(info, dict):
+        raise ValueError("VMess 链接缺少节点对象")
     proxy = {
         "name": info.get("ps") or f"vmess-{info.get('add', 'server')}",
         "type": "vmess",
         "server": info.get("add"),
         "port": parse_strict_port(info.get("port", 443)),
         "uuid": info.get("id"),
-        "alterId": int(info.get("aid", 0)),
+        "alterId": int(info.get("aid") or 0),
         "cipher": info.get("scy") or info.get("security") or "auto",
-        "network": info.get("net", "tcp"),
+        "tls": str(info.get("tls") or "").lower() in {"tls", "true", "1"},
         "udp": True,
     }
-    if proxy["network"] == "ws":
-        proxy["ws-opts"] = {"path": info.get("path") or "/"}
+    if info.get("sni"):
+        proxy["servername"] = info["sni"]
+    if info.get("alpn"):
+        proxy["alpn"] = _alpn_values(info["alpn"])
+    if info.get("fp"):
+        proxy["client-fingerprint"] = info["fp"]
+    network = str(info.get("net") or "tcp").lower()
+    # 旧版 v2rayN 用 net=http 表示 H2，type=http 才表示 TCP 的 HTTP 请求头。
+    if info.get("type") == "http":
+        network = "http"
+    elif network == "http":
+        network = "h2"
+    _set_share_transport(proxy, info, network)
     return proxy
 
 
@@ -678,10 +773,10 @@ def _parse_tuic(parsed) -> dict[str, Any]:
         "uuid": uuid,
         "password": unquote(password),
         "sni": params.get("sni", server),
-        "alpn": [params.get("alpn", "h3")],
+        "alpn": _alpn_values(params.get("alpn", "h3")),
         "skip-cert-verify": params.get("allow_insecure", "0") in {"1", "true"},
         "reduce-rtt": True,
-        "udp-relay-mode": "native",
+        "udp-relay-mode": params.get("udp_relay_mode", "native"),
         "congestion-controller": params.get("congestion_control", "bbr"),
         "udp": True,
     }
@@ -697,7 +792,6 @@ def _parse_vless(parsed) -> dict[str, Any]:
         "server": server,
         "port": port,
         "uuid": uuid,
-        "network": params.get("type") or "tcp",
         "tls": params.get("security") in {"reality", "tls"},
         "udp": True,
     }
@@ -708,22 +802,13 @@ def _parse_vless(parsed) -> dict[str, Any]:
     if encryption and encryption != "none":
         proxy["encryption"] = encryption
     if params.get("alpn"):
-        proxy["alpn"] = [item for item in params["alpn"].split(",") if item]
-    network = proxy["network"]
-    if network == "xhttp":
-        xhttp_opts = {"path": params.get("path") or "/"}
-        if params.get("host"):
-            xhttp_opts["host"] = params["host"]
-        if params.get("mode"):
-            xhttp_opts["mode"] = params["mode"]
-        proxy["xhttp-opts"] = xhttp_opts
-    elif network == "ws":
-        ws_opts = {"path": params.get("path") or "/"}
-        if params.get("host"):
-            ws_opts["headers"] = {"Host": params["host"]}
-        proxy["ws-opts"] = ws_opts
-    elif network == "grpc" and params.get("serviceName"):
-        proxy["grpc-opts"] = {"grpc-service-name": params["serviceName"]}
+        proxy["alpn"] = _alpn_values(params["alpn"])
+    network = (params.get("type") or "tcp").lower()
+    if network == "tcp" and params.get("headerType") == "http":
+        network = "http"
+    elif network == "http":
+        network = "h2"
+    _set_share_transport(proxy, params, network)
     if "sni" in params:
         proxy["servername"] = params["sni"]
     if "fp" in params:
@@ -747,7 +832,7 @@ def _parse_anytls(parsed) -> dict[str, Any]:
         "port": port,
         "password": unquote(password),
         "sni": params.get("sni", server),
-        "alpn": [item.strip() for item in alpn.split(",") if item.strip()],
+        "alpn": _alpn_values(alpn),
         "client-fingerprint": "chrome",
         "skip-cert-verify": params.get("insecure", "0") in {"1", "true"},
         "udp": True,
@@ -797,10 +882,20 @@ def _first_query_value(params: dict[str, str], keys: tuple[str, ...]) -> str | N
     return None
 
 
-def _split_host_port(hostport: str, default_port: int) -> tuple[str, int]:
-    if ":" not in hostport:
-        return hostport, default_port
-    host, port = hostport.rsplit(":", 1)
+def _split_host_port(hostport: str, default_port: int | None) -> tuple[str, int]:
+    """IPv6 的方括号属于 URI 语法，不能作为 server 或默认 SNI 的一部分。"""
+    if hostport.startswith("["):
+        host, closing, suffix = hostport[1:].partition("]")
+        if not closing or (suffix and not suffix.startswith(":")):
+            raise ValueError("IPv6 地址格式无效")
+        ipaddress.IPv6Address(host)
+        port = suffix[1:] if suffix else default_port
+    elif ":" in hostport:
+        host, port = hostport.rsplit(":", 1)
+    else:
+        host, port = hostport, default_port
+    if not host or "/" in host:
+        raise ValueError("节点地址为空或格式无效")
     return host, parse_strict_port(port)
 
 
