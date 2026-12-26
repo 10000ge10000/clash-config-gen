@@ -31,6 +31,8 @@ from concurrent.futures import ThreadPoolExecutor, wait
 
 import yaml
 
+from normalizer import BUILTIN_PROXY_NAMES, find_proxy_cycles
+
 LOGGER = logging.getLogger(__name__)
 
 TEST_URL = "https://www.gstatic.com/generate_204"
@@ -156,7 +158,7 @@ def plan_health_check(proxies: list, groups: list | None = None, resolve=socket.
             continue
         candidates_nodes.append((name, proxy, hosts))
     for proxy in (proxies or [])[MAX_NODES:]:
-        if isinstance(proxy, dict) and proxy.get("name"):
+        if isinstance(proxy, dict) and proxy.get("name") and str(proxy["name"]) not in names:
             skipped.setdefault(str(proxy["name"]), "limit")
 
     if ipv6 is None:
@@ -194,43 +196,50 @@ def plan_health_check(proxies: list, groups: list | None = None, resolve=socket.
                 pinned[host] = resolved[host] if len(resolved[host]) > 1 else resolved[host][0]
         usable.append(proxy)
 
-    usable_names = [str(proxy["name"]) for proxy in usable]
     # 链式代理会经过 dialer-proxy 指向的节点或策略组，所以保留策略组。统一改成 select（选第一个成员，
     # 回落组即主用），去掉 url / interval：不让用户配置的测速地址进入服务器端的检测。
-    builtin = {"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"}
     candidates = []
     for group in groups or []:
         if not isinstance(group, dict) or not str(group.get("name") or "").strip() or group.get("use"):
             continue
         candidates.append({"name": str(group["name"]), "type": "select",
                            "proxies": [str(member) for member in group.get("proxies") or []]})
-    # 成员只能引用还在的节点或策略组；删掉空组后可能又让别的组失去成员，反复收敛。
+    # 节点与组可能互相依赖。上游被过滤时，不能删除 dialer-proxy 后改测直连，
+    # 否则既测错了路径，又可能把实际不通的节点标绿。
+    group_names = {group["name"] for group in candidates}
+    for proxy in usable:
+        name = str(proxy["name"])
+        if name in BUILTIN_PROXY_NAMES or name in group_names:
+            skipped[name] = "conflict"
+    usable = [proxy for proxy in usable if str(proxy["name"]) not in skipped]
     while True:
-        targets = set(usable_names) | {group["name"] for group in candidates} | builtin
-        changed = False
-        next_groups = []
+        usable_names = [str(proxy["name"]) for proxy in usable]
+        targets = set(usable_names) | {group["name"] for group in candidates} | BUILTIN_PROXY_NAMES
+        cleaned_groups = []
         for group in candidates:
             members = [member for member in group["proxies"] if member in targets]
-            if members != group["proxies"]:
-                changed = True
             if members:
-                next_groups.append({**group, "proxies": members})
-            else:
-                changed = True
-        candidates = next_groups
-        if not changed:
+                cleaned_groups.append({**group, "proxies": members})
+        upstream = {
+            str(proxy["name"]): str(proxy["dialer-proxy"])
+            for proxy in usable if proxy.get("dialer-proxy")
+        }
+        missing = {name for name, dialer in upstream.items() if dialer not in targets}
+        upstream.update({group["name"]: group["proxies"][0] for group in cleaned_groups})
+        cycles = {name for cycle in find_proxy_cycles(upstream) for name in cycle}
+        if not missing and not cycles and len(cleaned_groups) == len(candidates):
             break
-    cleaned_groups = candidates
-    final_targets = set(usable_names) | {group["name"] for group in cleaned_groups} | builtin
-    cleaned_proxies = []
-    for proxy in usable:
-        proxy = dict(proxy)
-        dialer = proxy.get("dialer-proxy")
-        if dialer is not None and str(dialer) not in final_targets:
-            proxy.pop("dialer-proxy", None)
-        cleaned_proxies.append(proxy)
+        for name in usable_names:
+            if name in missing or name in cycles:
+                skipped[name] = "cycle" if name in cycles else "upstream"
+        usable = [proxy for proxy in usable if str(proxy["name"]) not in skipped]
+        candidates = [group for group in cleaned_groups if group["name"] not in cycles]
     if usable_names:
-        cleaned_groups.append({"name": HEALTH_GROUP_NAME, "type": "select", "proxies": usable_names})
+        # 检测组固定追加在最后，名称避开用户节点与原策略组。
+        check_group = HEALTH_GROUP_NAME
+        while check_group in targets:
+            check_group += "_"
+        cleaned_groups.append({"name": check_group, "type": "select", "proxies": usable_names})
     config = {
         "mode": "rule",
         "log-level": "silent",
@@ -238,7 +247,7 @@ def plan_health_check(proxies: list, groups: list | None = None, resolve=socket.
         "hosts": pinned,
         "use-hosts": True,
         "use-system-hosts": False,
-        "proxies": cleaned_proxies,
+        "proxies": usable,
         "proxy-groups": cleaned_groups,
         "rules": ["MATCH,DIRECT"],
     }
@@ -313,7 +322,8 @@ def run_mihomo_health(config: dict, names: list) -> dict:
         query = urllib.parse.urlencode({
             "url": TEST_URL, "timeout": TEST_TIMEOUT_MS, "keep-fixed": "true",
         })
-        group = urllib.parse.quote(HEALTH_GROUP_NAME, safe="")
+        groups = config.get("proxy-groups") or []
+        group = urllib.parse.quote(groups[-1]["name"] if groups else HEALTH_GROUP_NAME, safe="")
         status, delays = _controller_get(port, secret, f"/group/{group}/delay?{query}", TEST_TIMEOUT_MS / 1000 + 10)
         if status != 200 and status not in (503, 504):
             raise RuntimeError(f"mihomo 测速接口返回 {status}")
@@ -360,7 +370,7 @@ def check_user_nodes(user_id: int, proxies: list, groups: list | None, force: bo
 
     def busy():
         cached = _CACHE.get(user_id)
-        payload = dict(cached[2]) if cached else {"enabled": True, "checked_at": 0, "results": {}}
+        payload = dict(cached[2]) if cached and cached[1] == fingerprint else {"enabled": True, "checked_at": 0, "results": {}}
         payload["busy"] = True
         return payload
 
@@ -374,16 +384,17 @@ def check_user_nodes(user_id: int, proxies: list, groups: list | None, force: bo
             return cached[2]
         # DNS 解析在全局名额之外进行（并发 + 总超时），不占用别的账号的检测名额。
         config, names, skipped = plan_health_check(proxies, groups, resolve or socket.getaddrinfo)
-        if not _GLOBAL_SEMAPHORE.acquire(timeout=SEMAPHORE_WAIT):
-            return busy()
-        try:
-            alive = runner(config, names)
-            error = ""
-        except Exception as exc:  # 检测失败不影响页面其他功能
-            LOGGER.warning("节点健康检测失败: %s", type(exc).__name__)
-            alive, error = None, "检测暂时不可用"
-        finally:
-            _GLOBAL_SEMAPHORE.release()
+        alive, error = {}, ""
+        if names:
+            if not _GLOBAL_SEMAPHORE.acquire(timeout=SEMAPHORE_WAIT):
+                return busy()
+            try:
+                alive = runner(config, names)
+            except Exception as exc:  # 检测失败不影响页面其他功能
+                LOGGER.warning("节点健康检测失败: %s", type(exc).__name__)
+                alive, error = None, "检测暂时不可用"
+            finally:
+                _GLOBAL_SEMAPHORE.release()
         if alive is None:
             payload = {"enabled": True, "checked_at": int(time.time()), "error": error, "results": {}}
         else:

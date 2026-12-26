@@ -2335,11 +2335,13 @@ test('V2 VPS 回落组卡片：开关、合并建议、改名、主备、排序�
   const tracker = trackPageFailures(page);
   // 健康检测在服务器上真连节点，测试里用固定结果代替。
   let healthCalls = 0;
+  let upstreamMissing = false;
   await page.route('**/api/nodes/health', async (route) => {
     healthCalls += 1;
     await route.fulfill({ json: { enabled: true, checked_at: 1, results: {
-      'VpsA-HY2': 'down', 'VpsA-AnyTLS': 'ok', 'VpsB-TUIC': 'down', 'VpsB-VLESS': 'ok', Solo: 'down',
-    } } });
+      'VpsA-HY2': 'down', 'VpsA-AnyTLS': 'ok', 'VpsB-TUIC': 'down', 'VpsB-VLESS': 'ok',
+      Solo: upstreamMissing ? 'skipped' : 'down',
+    }, reasons: upstreamMissing ? { Solo: 'upstream' } : {} } });
   });
   await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
   await signInViaForm(page, adminUsername, adminPassword);
@@ -2429,6 +2431,9 @@ test('V2 VPS 回落组卡片：开关、合并建议、改名、主备、排序�
   await expect(panel.locator('.vps-card[data-card="VpsB"]').getByRole('button', { name: '拆分' })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('health-cards.png'), clip: await page.locator('#step2 .panel').first().boundingBox() });
   await page.locator('#nodeGrid').screenshot({ path: test.info().outputPath('health-single.png') });
+  upstreamMissing = true;
+  await page.locator('#healthCheckBtn').click();
+  await expect(dot('#nodeGrid .node-card[data-node-name="Solo"]')).toHaveAttribute('aria-label', /上游不存在或无法检测/);
 
   // 排序窗口：VPS 组与单节点混排，顺序 = 客户端顺序；排序只改节点列表，不改分组定义。
   const sortPanel = page.locator('#sortPanel');

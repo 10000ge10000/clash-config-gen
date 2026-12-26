@@ -1369,7 +1369,8 @@ class DualProtocolFallbackTest(unittest.TestCase):
 
     def test_group_name_never_collides_with_nodes_or_builtin_groups(self):
         proxies = [
-            {"name": "Netflix", "type": "hysteria2", "server": "9.9.9.9", "port": 443, "password": "p"},
+            # 公共前缀与内置组同名，节点本身不能直接叫 Netflix，否则内核会拒绝整个配置。
+            {"name": "Netflix-HY2", "type": "hysteria2", "server": "9.9.9.9", "port": 443, "password": "p"},
             {"name": "Netflix-AnyTLS", "type": "anytls", "server": "9.9.9.9", "port": 443, "password": "p"},
             {"name": "Edge", "type": "hysteria2", "server": "8.8.8.8", "port": 443, "password": "p"},
             {"name": "Edge AnyTLS", "type": "anytls", "server": "8.8.8.8", "port": 443, "password": "p"},
@@ -1623,6 +1624,26 @@ class DialerProxyValidationTest(unittest.TestCase):
     def test_self_reference_is_rejected(self):
         errors, _warnings = validate_config(self.config("Yuusei"))
         self.assertTrue(any("不能指向自己" in error for error in errors), errors)
+
+    def test_cycle_reports_actual_chain_and_group_choice_is_only_a_warning(self):
+        config = self.config("Ali3-HY2")
+        config["proxies"][0]["dialer-proxy"] = "Ali3-AnyTLS"
+        config["proxies"][1]["dialer-proxy"] = "Ali3-HY2"
+        errors, _ = validate_config(config)
+        self.assertEqual(["链式代理（dialer-proxy）形成循环：Ali3-HY2 → Ali3-AnyTLS → Ali3-HY2"], errors)
+        config["proxies"][0]["dialer-proxy"] = "Proxy"
+        errors, warnings = validate_config(config)
+        self.assertEqual([], errors)
+        self.assertTrue(any("循环" in warning and "Proxy" in warning for warning in warnings))
+
+    def test_name_conflicts_use_actual_groups_and_builtins(self):
+        for name in ("DIRECT", "Proxy", "Google"):
+            with self.subTest(name=name):
+                config = self.config("Ali3-HY2")
+                config["proxies"][-1]["name"] = name
+                self.assertTrue(any("重名" in error for error in validate_config(config)[0]))
+        minimal = build_config(config["proxies"], {"generation_profile": "minimal"})
+        self.assertEqual([], validate_config(minimal)[0])
 
     def test_existing_node_or_fallback_group_is_valid_upstream(self):
         self.assertEqual([], validate_config(self.config("Ali3-HY2"))[0])

@@ -609,6 +609,9 @@
   function applyServerResponse(payload, generation) {
     if (!payload || generation !== state.dirtyGeneration) return false;
     var incoming = canonicalDraft(payload);
+    if (state.health.checkedAt && healthInputs(incoming) !== healthInputs(state.serverConfig)) {
+      resetHealthResults();
+    }
     state.serverConfig = clone(incoming);
     var changedKeys = reconcileDraft(incoming);
     var derived = updateServerFields(payload);
@@ -3871,7 +3874,15 @@
   // 不代表用户本地网络一定能连上。节点页可见时每 60 秒检测一次，节点有变化时尽快补测。
   var HEALTH_INTERVAL = 60000;
   var HEALTH_LABELS = { ok: "可用", down: "不可用", warn: "主用不可用，已回落到备用", idle: "检测中", skipped: "未检测" };
-  var HEALTH_SKIP_REASONS = { private: "未检测：内网或本机地址", unsupported: "未检测：该类型不需要检测", ipv6: "未检测：服务器暂无 IPv6 出口", limit: "未检测：超过检测数量上限" };
+  var HEALTH_SKIP_REASONS = {
+    private: "未检测：内网或本机地址",
+    unsupported: "未检测：该类型不需要检测",
+    ipv6: "未检测：服务器暂无 IPv6 出口",
+    limit: "未检测：超过检测数量上限",
+    upstream: "未检测：链式代理上游不存在或无法检测",
+    cycle: "未检测：链式代理存在循环",
+    conflict: "未检测：节点与策略组或内置策略重名"
+  };
 
   function transportOf(type, quic) {
     if (String(type).toLowerCase() === "trusttunnel" && quic === true) return "UDP";
@@ -3962,6 +3973,18 @@
     return proxies.some(function (node) { return node && !state.health.results[String(node.name)]; });
   }
 
+  function healthInputs(draft) {
+    var config = draft || {};
+    var globals = config.global_config || {};
+    return stableStringify([config.proxies, globals.dual_protocol_fallback,
+      globals.dual_protocol_groups, globals.dual_protocol_priority]);
+  }
+
+  function resetHealthResults() {
+    Object.assign(state.health, { results: {}, reasons: {}, checkedAt: 0, error: "" });
+    applyHealthDots();
+  }
+
   async function runHealthCheck(force) {
     var health = state.health;
     if (!state.authenticated || health.loading || health.enabled === false) return;
@@ -3970,14 +3993,20 @@
     applyHealthDots();
     try {
       // 检测按服务器上已保存的草稿进行，先把未保存的修改落盘。
-      try { await flushDraftSave(); } catch (_) { /* 保存失败另有提示，这里照常检测已保存的版本 */ }
+      await flushDraftSave();
       if (isStale(epoch)) return;
+      var inputs = healthInputs(state.config);
       var data = await apiRequest("/api/nodes/health", { method: "POST", body: { force: Boolean(force) } });
       if (isStale(epoch)) return;
+      if (inputs !== healthInputs(state.config)) {
+        resetHealthResults();
+        return;
+      }
       health.enabled = data.enabled !== false;
       if (data.busy) {
-        // 另一个页面正在检测：保留已有结果，10 秒后再来取。
-        if (isObject(data.results) && Object.keys(data.results).length) health.results = data.results;
+        // 只复用服务器确认属于同一份草稿的结果，避免同名节点换地址后仍显示旧状态。
+        health.results = isObject(data.results) ? data.results : {};
+        health.reasons = isObject(data.reasons) ? data.reasons : {};
         health.checkedAt = Date.now() - HEALTH_INTERVAL + 10000;
         return;
       }
@@ -3987,7 +4016,9 @@
       health.checkedAt = Date.now();
     } catch (error) {
       if (isStale(epoch)) return;
-      health.error = "健康检测失败";
+      health.results = {};
+      health.reasons = {};
+      health.error = state.saveError ? "草稿保存失败，未检测节点" : "健康检测失败";
       health.checkedAt = Date.now();
     } finally {
       if (!isStale(epoch)) {

@@ -19,6 +19,19 @@ def json_dump(value):
 
 
 class GroupDelayTest(unittest.TestCase):
+    def test_delay_uses_the_collision_free_group_name(self):
+        name = node_health.HEALTH_GROUP_NAME
+        config, names, _ = node_health.plan_health_check(
+            [{"name": name, "type": "trojan", "server": "1.1.1.1"}], ipv6=False,
+        )
+        with mock.patch.object(node_health.shutil, "which", return_value="mihomo"), \
+                mock.patch.object(node_health.subprocess, "Popen") as spawn, \
+                mock.patch.object(node_health, "_controller_get") as get:
+            spawn.return_value.poll.return_value = None
+            get.side_effect = [(200, {}), (200, {name: 25})]
+            self.assertEqual({name: True}, node_health.run_mihomo_health(config, names))
+        self.assertEqual(f"/group/{name}_/delay", urlsplit(get.call_args.args[2]).path)
+
     def test_delay_preserves_fixed_selection(self):
         with mock.patch.object(node_health.shutil, "which", return_value="mihomo"), \
                 mock.patch.object(node_health.subprocess, "Popen") as spawn, \
@@ -112,8 +125,9 @@ class PlanHealthCheckTest(unittest.TestCase):
             {"name": "Mixed", "type": "select", "proxies": ["Inner", "Up", "DIRECT"]},
             {"name": "Remote", "type": "select", "use": ["provider"]},
         ]
-        config, names, _ = node_health.plan_health_check(proxies, groups, fake_resolve({}))
-        self.assertEqual(names, ["Up", "Down", "Lost"])
+        config, names, skipped = node_health.plan_health_check(proxies, groups, fake_resolve({}))
+        self.assertEqual(names, ["Up", "Down"])
+        self.assertEqual(skipped["Lost"], "upstream")
         by_name = {group["name"]: group for group in config["proxy-groups"]}
         self.assertEqual(by_name["Chain"], {"name": "Chain", "type": "select", "proxies": ["Up"]})
         self.assertEqual(by_name["Mixed"]["proxies"], ["Up", "DIRECT"])
@@ -122,8 +136,33 @@ class PlanHealthCheckTest(unittest.TestCase):
         self.assertNotIn("Remote", by_name)
         nodes = {proxy["name"]: proxy for proxy in config["proxies"]}
         self.assertEqual(nodes["Down"]["dialer-proxy"], "Chain")
-        self.assertNotIn("dialer-proxy", nodes["Lost"])
+        self.assertNotIn("Lost", nodes)
         self.assertFalse(any("url" in group for group in config["proxy-groups"]))
+
+    def test_filtered_upstream_and_cycles_never_fall_back_to_direct(self):
+        def node(name, dialer=None):
+            proxy = {"name": name, "type": "trojan", "server": "1.1.1.1", "port": 443}
+            if dialer:
+                proxy["dialer-proxy"] = dialer
+            return proxy
+
+        proxies = [
+            {**node("Private"), "server": "127.0.0.1"},
+            node("First", "Private"), node("Second", "First"), node("Third", "Empty"),
+            node("A", "B"), node("B", "A"), node("Self", "Loop"),
+            node("Safe", "DIRECT"), node("DIRECT"), node(node_health.HEALTH_GROUP_NAME),
+        ]
+        groups = [{"name": "Empty", "proxies": ["Second"]}, {"name": "Loop", "proxies": ["Self"]}]
+        config, names, skipped = node_health.plan_health_check(proxies, groups, fake_resolve({}))
+        self.assertEqual(names, ["Safe", node_health.HEALTH_GROUP_NAME])
+        self.assertEqual(skipped, {
+            "Private": "private", "First": "upstream", "Second": "upstream", "Third": "upstream",
+            "A": "cycle", "B": "cycle", "Self": "cycle", "DIRECT": "conflict",
+        })
+        self.assertEqual(config["proxies"][0]["dialer-proxy"], "DIRECT")
+        self.assertEqual(proxies[1]["dialer-proxy"], "Private")
+        self.assertEqual(len(config["proxy-groups"]), 1)
+        self.assertNotIn(config["proxy-groups"][-1]["name"], names)
 
 
 class Ipv6HandlingTest(unittest.TestCase):
@@ -201,6 +240,15 @@ class CheckUserNodesTest(unittest.TestCase):
             {"name": "D", "type": "ss", "server": "gone.example", "port": 1},
         ]
 
+    def test_all_skipped_need_no_worker_or_wait(self):
+        runner = mock.Mock()
+        with mock.patch.object(node_health, "_GLOBAL_SEMAPHORE") as slots:
+            data = node_health.check_user_nodes(11, [self.proxies()[2]], [], runner=runner)
+        self.assertEqual({"C": "skipped"}, data["results"])
+        self.assertEqual({"C": "private"}, data["reasons"])
+        slots.acquire.assert_not_called()
+        runner.assert_not_called()
+
     def test_maps_results_and_caches(self):
         calls = []
 
@@ -265,6 +313,17 @@ class CheckUserNodesTest(unittest.TestCase):
             lock.release()
         self.assertTrue(result["busy"])
         self.assertEqual(result["results"], {})
+
+    def test_busy_reuses_only_results_for_unchanged_nodes(self):
+        proxies = self.proxies()
+        node_health.check_user_nodes(11, proxies, [], runner=lambda c, n: {"A": True})
+        with node_health._user_lock(11):
+            cached = node_health.check_user_nodes(11, proxies, [])
+            self.assertEqual("ok", cached["results"]["A"])
+            proxies[0]["port"] = 2
+            changed = node_health.check_user_nodes(11, proxies, [])
+            self.assertTrue(changed["busy"])
+            self.assertEqual({}, changed["results"])
 
     def test_global_slots_full_returns_busy(self):
         with mock.patch.object(node_health, "SEMAPHORE_WAIT", 0.05), \

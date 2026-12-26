@@ -19,6 +19,8 @@ from clash_meta_gen import (
     suggest_dual_protocol_groups,
 )
 from normalizer import (
+    BUILTIN_PROXY_NAMES,
+    find_proxy_cycles,
     normalize_proxies_for_mihomo,
     strip_internal_proxy_metadata,
     validate_proxy_fields,
@@ -713,6 +715,10 @@ def validate_config_structure(
     groups = config.get("proxy-groups") or []
     rules = config.get("rules") or []
 
+    if not all(isinstance(section, list) for section in (proxies, groups, rules)):
+        return ["proxies、proxy-groups 和 rules 必须是数组"], warnings
+    if any(not isinstance(config.get(key) or {}, dict) for key in ("rule-providers", "sub-rules", "dns")):
+        return ["rule-providers、sub-rules 和 dns 必须是对象"], warnings
     if not proxies:
         errors.append("Proxies 为空")
     if not groups:
@@ -720,13 +726,16 @@ def validate_config_structure(
     if not allow_no_match and not any(_is_match_rule(rule) for rule in rules):
         errors.append("Rules 缺少 MATCH 兜底规则")
 
-    proxy_names = [p.get("name") for p in proxies if isinstance(p, dict)]
-    group_names = [g.get("name") for g in groups if isinstance(g, dict)]
+    proxy_names = {str(p.get("name")) for p in proxies if isinstance(p, dict)}
+    group_names = {str(g.get("name")) for g in groups if isinstance(g, dict)}
+    for name in sorted(proxy_names & (group_names | BUILTIN_PROXY_NAMES)):
+        errors.append(f"节点 '{name}' 与策略组或内置策略重名，请改名")
     # no-resolve 是规则末尾的修饰符，不是可跳转的策略组目标。
-    valid_targets = set(proxy_names + group_names + ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"])
+    valid_targets = proxy_names | group_names | BUILTIN_PROXY_NAMES | {"GLOBAL"}
     provider_names = set((config.get("rule-providers") or {}).keys())
     sub_rule_names = set((config.get("sub-rules") or {}).keys())
 
+    upstream = {}
     for proxy in proxies:
         if not isinstance(proxy, dict):
             errors.append("存在非字典格式的节点")
@@ -737,18 +746,36 @@ def validate_config_structure(
         dialer = proxy.get("dialer-proxy")
         if dialer not in (None, ""):
             name = proxy.get("name", "未命名节点")
-            if dialer == name:
+            if not isinstance(dialer, str):
+                errors.append(f"节点 '{name}' 的链式代理（dialer-proxy）必须是名称字符串")
+            elif dialer == name:
                 errors.append(f"节点 '{name}' 的链式代理（dialer-proxy）不能指向自己")
             elif dialer not in valid_targets:
                 errors.append(
                     f"节点 '{name}' 的链式代理（dialer-proxy）指向不存在的节点/组 '{dialer}'，"
                     "可能是上游节点改名或删除了，请编辑该节点重新选择上游"
                 )
+            else:
+                upstream[str(name)] = dialer
 
     for group in groups:
-        for target in group.get("proxies", []):
-            if target not in valid_targets:
+        if not isinstance(group, dict) or not isinstance(group.get("proxies", []), list):
+            errors.append("策略组格式错误，请检查组名和成员列表")
+            continue
+        members = group.get("proxies", [])
+        for target in members:
+            if not isinstance(target, str) or target not in valid_targets:
                 errors.append(f"策略组 '{group.get('name')}' 引用了不存在的节点/组: '{target}'")
+        if members and isinstance(members[0], str):
+            upstream[str(group.get("name"))] = members[0]
+
+    for cycle in find_proxy_cycles(upstream):
+        path = " → ".join([*cycle, cycle[0]])
+        if group_names.intersection(cycle):
+            # 组可在客户端切换，只有首选成员回指时给提示，不能阻止正常的手动选择。
+            warnings.append(f"按策略组首选成员可能形成循环：{path}，请检查上游选择")
+        else:
+            errors.append(f"链式代理（dialer-proxy）形成循环：{path}")
 
     for rule in rules:
         parts = str(rule).split(",")

@@ -24,6 +24,7 @@ INTERNAL_PROXY_FIELD_PREFIX = "_"
 BOOL_TRUE_VALUES = {"1", "true", "yes", "on"}
 BOOL_FALSE_VALUES = {"0", "false", "no", "off"}
 STRICT_PORT_PATTERN = re.compile(r"^[0-9]+$")
+BUILTIN_PROXY_NAMES = frozenset({"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"})
 
 PROTOCOL_REQUIRED_FIELDS = {
     "ss": {"name", "type", "server", "port", "cipher", "password"},
@@ -44,6 +45,25 @@ class NormalizationResult:
     proxy: dict[str, Any]
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+
+
+def find_proxy_cycles(upstream: dict[str, str]) -> list[list[str]]:
+    """每个节点只有一个上游。迭代跟踪路径，只返回环上的成员，不包含依赖该环的前缀。"""
+    visited = set()
+    cycles = []
+    for start in upstream:
+        path = []
+        positions = {}
+        name = start
+        while name in upstream and name not in visited:
+            if name in positions:
+                cycles.append(path[positions[name]:])
+                break
+            positions[name] = len(path)
+            path.append(name)
+            name = upstream[name]
+        visited.update(path)
+    return cycles
 
 
 def parse_strict_port(value: Any, label: str = "端口") -> int:
