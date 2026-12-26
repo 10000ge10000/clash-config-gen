@@ -12,7 +12,7 @@ from clash_meta_gen import (
     DEFAULT_URL_TEST_TOLERANCE,
     DEFAULT_URL_TEST_URL,
     DUAL_PROTOCOL_PRIORITIES,
-    build_dual_protocol_fallback_groups,
+    build_vps_groups,
     build_single_protocol_group,
     generate_proxy_groups,
     plan_dual_protocol_groups,
@@ -593,7 +593,9 @@ def generate_minimal_proxy_groups(
             "tolerance": url_test_tolerance,
         },
         {"name": "Proxy", "type": "select", "proxies": ["Auto - UrlTest", "DIRECT"] + choice_members},
-    ] + build_single_protocol_group(single_group) + build_dual_protocol_fallback_groups(vps_groups, url_test_url, url_test_interval)
+    ] + build_single_protocol_group(single_group) + build_vps_groups(
+        vps_groups, url_test_url, url_test_interval, dual_protocol_groups, auto_members
+    )
 
 
 def build_yaml(config: dict[str, Any]) -> str:

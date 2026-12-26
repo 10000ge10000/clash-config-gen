@@ -2659,7 +2659,9 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await expect(add.locator('option[value="ALI2"]')).toHaveText('ALI2（离线）');
   await add.selectOption({ label: 'ALI2（离线）' });
   await expect(combo.locator('.vps-member-name')).toHaveText(['ALI1', 'ALI3', 'ALI2']);
-  await combo.getByText('上移').click();
+  await expect(combo.getByText('自动优选', { exact: true })).toBeVisible();
+  await expect(combo.getByText('设主用')).toHaveCount(0);
+  await combo.locator('[data-member="ALI2"]').getByText('上移').click();
   await waitForSaved(page);
   await expect(sort).toHaveText(['ALI', 'ALI1', 'ALI2', 'ALI3', 'Solo', 'Hw']);
   await expect(page.locator('#sortPanel .sort-tag')).toHaveText(['组合', 'VPS', 'VPS', 'VPS', '单', 'VPS']);
@@ -2668,6 +2670,7 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await expect(panel.locator('.vps-combo-panel .vps-card')).toHaveCount(1);
   await expect(page.locator('#nodeSummary')).toContainText('4 个 VPS 组 · 1 个组合');
   const dragCard = (from, to) => panel.locator(`[data-card="${from}"] .vps-card-grip`).dragTo(panel.locator(`[data-card="${to}"]`));
+  await panel.locator('.vps-leaf-panel').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await dragCard('ALI3', 'ALI1');
   await expect(sort).toHaveText(['ALI', 'ALI3', 'ALI1', 'ALI2', 'Solo', 'Hw']);
   await expect(combo.locator('.vps-member-name')).toHaveText(['ALI1', 'ALI2', 'ALI3']);
@@ -2702,7 +2705,7 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await expect(name).toHaveValue('ALI');
   const rows = combo.locator('.vps-member-name');
   await expect(rows).toHaveText(['ALI1', 'ALI2', 'ALI3']);
-  await expect(combo.locator('.vps-card-head .health-dot')).toHaveClass(/is-warn/);
+  await expect(combo.locator('.vps-card-head .health-dot')).toHaveClass(/is-ok/);
   await page.setViewportSize({ width: 1640, height: 1120 });
   const banner = page.locator('#step2 .step-banner');
   await expect(banner.getByRole('heading', { name: '节点管理' })).toBeVisible();
@@ -2762,7 +2765,7 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   const body = await published.text();
   expect(body).toContain('- name: Proxy\n  type: select\n  proxies:\n  - Auto - UrlTest\n  - DIRECT\n  - Hw\n  - ALI\n  - 单协议节点\n');
   expect(body).toContain([
-    '- name: ALI', '  type: fallback', '  proxies:',
+    '- name: ALI', '  type: url-test', '  proxies:',
     ...proxies.slice(0, 6).map(node => '  - ' + node.name),
   ].join('\n'));
   await page.locator('#step-tab-2').click();
@@ -2781,9 +2784,9 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await expect(page.locator('#sortPanel')).toBeHidden();
   await combo.evaluate(card => card.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await combo.screenshot({ path: test.info().outputPath('mobile.png'), animations: 'disabled' });
-  await combo.getByText('上移').click();
+  await combo.locator('[data-member="ALI3"]').getByText('上移').click();
   await expect(rows).toHaveText(['ALI1', 'ALI3', 'ALI2']);
-  await combo.getByText('设主用').first().click();
+  await combo.locator('[data-member="ALI3"]').getByText('上移').click();
   await expect(rows).toHaveText(['ALI3', 'ALI1', 'ALI2']);
   const first = panel.locator('[data-card="ALI1"] .vps-name-input');
   await first.fill('ALI-HK');

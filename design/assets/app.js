@@ -3591,12 +3591,12 @@
     row.draggable = true;
     row.dataset.group = groupName;
     row.dataset.member = member;
-    row.title = "拖动调整主备顺序";
+    row.title = childMembers ? "拖动调整成员顺序" : "拖动调整主备顺序";
     var line = document.createElement("div");
     line.className = "vps-member-line";
     appendText(line, "⋮⋮", "vps-grip").setAttribute("aria-hidden", "true");
     line.appendChild(childMembers ? healthGroupDot(member, childMembers) : healthDot(member));
-    appendText(line, memberIndex === 0 ? "主用" : "备用", memberIndex === 0 ? "vps-tag vps-tag-primary" : "vps-tag");
+    if (!childMembers) appendText(line, memberIndex === 0 ? "主用" : "备用", memberIndex === 0 ? "vps-tag vps-tag-primary" : "vps-tag");
     var type = String(node && node.type || "").toLowerCase();
     var server = String(node && (node.server || node.ip) || "");
     var port = node && node.port !== undefined && node.port !== null ? ":" + node.port : "";
@@ -3610,9 +3610,9 @@
     row.appendChild(line);
     var actions = document.createElement("div");
     actions.className = "vps-member-actions";
-    if (memberIndex > 0) actions.appendChild(vpsButton("设主用", "primary", groupName, member));
+    if (!childMembers && memberIndex > 0) actions.appendChild(vpsButton("设主用", "primary", groupName, member));
     if (childMembers) {
-      if (memberIndex > 1) actions.appendChild(vpsButton("上移", "up", groupName, member));
+      if (memberIndex > 0) actions.appendChild(vpsButton("上移", "up", groupName, member));
     } else {
       actions.appendChild(vpsButton("编辑", "edit", groupName, member));
     }
@@ -3644,7 +3644,7 @@
       grip.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown");
       head.appendChild(grip);
     }
-    head.appendChild(healthGroupDot(groupName, combined ? plan.members[groupName] || [] : members));
+    head.appendChild(healthGroupDot(groupName, combined ? plan.members[groupName] || [] : members, combined));
     var nameInput = document.createElement("input");
     nameInput.className = "vps-name-input";
     nameInput.value = groupName;
@@ -3653,9 +3653,9 @@
     nameInput.maxLength = 128;
     head.appendChild(nameInput);
     var active = !!plan.members[groupName];
-    var status = appendText(head, active ? (combined ? "组合" : "VPS") : "成员不足",
+    var status = appendText(head, active ? (combined ? "自动优选" : "VPS") : "成员不足",
       active ? "vps-status ok" : "vps-status warn");
-    status.title = active ? "VPS 回落组：主用不可用时自动切到备用" : "有效成员不足 2 个，不会生成";
+    status.title = active ? (combined ? "多 VPS 组合" : "主用不可用时自动切到备用") : "有效成员不足 2 个，不会生成";
     var split = vpsButton("拆分", "split", groupName, undefined, "chip-btn danger");
     split.title = combined ? "解除组合，保留各 VPS 组" : "解散该 VPS 组，成员恢复为单节点";
     head.appendChild(split);
@@ -3751,10 +3751,10 @@
       appendText(comboHead, "多 VPS 回落组", "vps-title");
       appendText(comboHead, plan.available.length < 2 && !view.groups.some(function (g) { return g.subgroups; })
         ? "下方至少需要两个未组合的 VPS 组，每组至少两个节点。离线组也可加入。"
-        : "当前 VPS 的协议都不可用时切到下一台。离线组也可加入。", "panel-hint");
+        : "自动检测全部节点。其他节点延迟低于当前节点超过 50 毫秒，或当前节点超时时，自动切换。", "panel-hint");
       var combine = vpsButton("＋ 新建组合", "combine");
       combine.disabled = plan.available.length < 2;
-      combine.title = combine.disabled ? "需要两个未加入组合的 VPS 组，每组至少两个节点。离线也可加入" : "将多台 VPS 组合成一个回落入口";
+      combine.title = combine.disabled ? "需要两个未加入组合的 VPS 组，每组至少两个节点。离线也可加入" : "将多台 VPS 组合成一个入口";
       comboHead.appendChild(combine);
       comboPanel.appendChild(comboHead);
       root.appendChild(comboPanel);
@@ -4207,9 +4207,10 @@
   }
 
   // 组：主用可用 → 绿；主用不可用但有备用可用 → 黄；全部不可用 → 红；其余（检测中、未检测）→ 灰。
-  function groupHealth(members) {
+  function groupHealth(members, combined) {
     var statuses = members.map(nodeHealth);
     if (!statuses.length) return "idle";
+    if (combined && statuses.includes("ok")) return "ok";
     if (statuses[0] === "ok") return "ok";
     if (statuses[0] === "down" && statuses.indexOf("ok") > 0) return "warn";
     if (statuses.every(function (status) { return status === "down"; })) return "down";
@@ -4236,13 +4237,14 @@
     return dot;
   }
 
-  function healthGroupDot(groupName, members) {
+  function healthGroupDot(groupName, members, combined) {
     var dot = document.createElement("span");
     dot.setAttribute("role", "img");
     dot.dataset.healthGroup = groupName;
+    if (combined) dot.dataset.healthCombined = "1";
     dot.dataset.healthMembers = members.join("\u0001");
     dot.hidden = state.health.enabled === false;
-    setHealthClass(dot, groupHealth(members));
+    setHealthClass(dot, groupHealth(members, !!dot.dataset.healthCombined));
     return dot;
   }
 
@@ -4266,7 +4268,7 @@
     document.querySelectorAll("[data-health-group]").forEach(function (dot) {
       dot.hidden = off;
       var members = dot.dataset.healthMembers ? dot.dataset.healthMembers.split("\u0001") : [];
-      setHealthClass(dot, groupHealth(members));
+      setHealthClass(dot, groupHealth(members, !!dot.dataset.healthCombined));
     });
     renderHealthBar();
   }

@@ -4,6 +4,7 @@ import os
 DEFAULT_URL_TEST_URL = "https://www.gstatic.com/generate_204"
 DEFAULT_URL_TEST_INTERVAL = 60
 DEFAULT_URL_TEST_TOLERANCE = 30
+VPS_COMBO_TOLERANCE_MS = 50
 
 # ==========================================
 # 安全警告 / Security Warning
@@ -313,7 +314,7 @@ def plan_dual_protocol_groups(all_proxies, priority="udp", explicit_groups=None,
         vps_groups = sanitize_dual_protocol_groups(all_proxies, explicit_groups)
     group_of = {member: name for name, members in vps_groups for member in members}
     # 组合与原组各有独立入口。组合按机器顺序展开节点，让 mihomo 直接探测每个协议，
-    # 某台机器所有协议都不可用时再切换到下一台。组合不能再被其他组合引用。
+    # 策略只作用于展开后的组合，不改变各原组的主备关系。
     leaves = dict(vps_groups)
     claimed = set()
     parents = {}
@@ -371,22 +372,31 @@ def build_single_protocol_group(single_group):
     return [{"name": name, "type": "select", "proxies": list(members)}]
 
 
-def build_dual_protocol_fallback_groups(vps_groups, url_test_url, url_test_interval):
-    return [
-        {
+def build_vps_groups(vps_groups, url_test_url, url_test_interval, explicit_groups, visible_members):
+    combinations = {
+        str(group.get("name") or "").strip()
+        for group in explicit_groups or []
+        if isinstance(group, dict) and "subgroups" in group
+    }
+    groups = []
+    for name, members in vps_groups:
+        combined = name in combinations
+        entry = {
             "name": name,
-            "type": "fallback",
+            "type": "url-test" if combined else "fallback",
             "proxies": members,
             "url": url_test_url,
             "interval": url_test_interval,
             "timeout": DUAL_PROTOCOL_TIMEOUT_MS,
             # 空闲时也要定时检查，UDP 被阻断时才能提前切到备用协议。
             "lazy": False,
-            # 回落组是自动切换的，面板分组列表里不必单独占一块；仍可在 Proxy 等分组中选中。
-            "hidden": True,
+            # 显示组合的整组测速入口，原组和手动移除的入口仍隐藏。
+            "hidden": not combined or name not in visible_members,
         }
-        for name, members in vps_groups
-    ]
+        if combined:
+            entry["tolerance"] = VPS_COMBO_TOLERANCE_MS
+        groups.append(entry)
+    return groups
 
 
 def generate_proxy_groups(
@@ -473,7 +483,9 @@ def generate_proxy_groups(
     anchor = next(i for i, group in enumerate(groups) if group["name"] == "Proxy") + (2 if single_group else 1)
     groups[anchor:anchor] = pinned
 
-    groups.extend(build_dual_protocol_fallback_groups(vps_groups, url_test_url, url_test_interval))
+    groups.extend(build_vps_groups(
+        vps_groups, url_test_url, url_test_interval, dual_protocol_groups, auto_members
+    ))
     return groups
 
 # ==========================================

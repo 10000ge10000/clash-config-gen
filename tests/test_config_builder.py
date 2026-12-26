@@ -1464,7 +1464,12 @@ class DualProtocolFallbackTest(unittest.TestCase):
         expected = leaves[2]["members"] + leaves[0]["members"] + leaves[1]["members"]
         for profile in ("minimal", "openclash-router"):
             groups = self.groups(self.build(generation_profile=profile, dual_protocol_fallback=True, dual_protocol_groups=saved))
-            self.assertEqual("fallback", groups["ALI"]["type"])
+            self.assertEqual("url-test", groups["ALI"]["type"])
+            self.assertEqual(50, groups["ALI"]["tolerance"])
+            self.assertEqual(2000, groups["ALI"]["timeout"])
+            self.assertFalse(groups["ALI"]["lazy"])
+            self.assertFalse(groups["ALI"]["hidden"])
+            self.assertEqual("fallback", groups["ALI1"]["type"])
             self.assertEqual(expected, groups["ALI"]["proxies"])
             raw = [node for leaf in leaves for node in leaf["members"]]
             self.assertEqual(raw, groups["单协议节点"]["proxies"])
@@ -1493,6 +1498,7 @@ class DualProtocolFallbackTest(unittest.TestCase):
             restored = self.groups(self.build(**opts))
             self.assertEqual(["ALI1", "Hw/SG", "ALI2", "ALI", "ALI3"], restored["Auto - UrlTest"]["proxies"])
             only_leaves = self.groups(self.build(**opts, client_hidden=["vps:ALI"]))
+            self.assertTrue(only_leaves["ALI"]["hidden"])
             self.assertNotIn("ALI", only_leaves["Proxy"]["proxies"])
             self.assertIn("ALI1", only_leaves["Proxy"]["proxies"])
         # 子组失效后不丢节点。剩一台时恢复原入口。
