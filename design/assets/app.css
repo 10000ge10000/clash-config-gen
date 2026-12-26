@@ -422,6 +422,35 @@ html.dark #themeToggle .ico-moon { display: block; }
   .sb-ico { width: 52px; height: 52px; border-radius: 15px; }
 }
 
+/* 节点页用实时统计代替说明文字，给下方操作区留出空间。 */
+.step-banner.node-banner {
+  --bc: 99,102,241;
+  padding: 14px 26px; gap: 18px; margin-bottom: 16px; border-radius: 18px; flex-wrap: nowrap;
+  background: radial-gradient(ellipse 360px 140px at 0 0, rgba(var(--bc), .15), transparent),
+    linear-gradient(115deg, transparent 55%, rgba(34,211,238,.05), rgba(var(--bc),.1)), var(--panel-bg);
+}
+html.dark .node-banner { --bc: 145,155,255; --accent-2: #a5b4fc; }
+.node-banner .sb-ico { width: 48px; height: 48px; border-radius: 14px; color: var(--accent-2); }
+.node-banner .sb-eyebrow { display: flex; color: var(--accent-2); margin-bottom: 6px; font-size: 10px; letter-spacing: 2.6px; }
+.node-banner-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; }
+.node-banner .sb-title { font-size: 24px; }
+.node-banner #nodeSummary { padding-left: 16px; border-left: 1px solid var(--border); color: var(--text-dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+.node-banner .sb-num { font-size: 60px; letter-spacing: -3px; }
+.node-links {
+  position: absolute; right: 100px; width: min(32%, 360px); color: rgba(var(--bc), .38);
+  mask-image: linear-gradient(90deg, transparent, black 45%, black 85%, transparent);
+}
+@media (max-width: 990px) {
+  .node-links { display: none; }
+}
+@media (max-width: 720px) {
+  .step-banner.node-banner { padding: 14px 16px; gap: 13px; margin-bottom: 12px; border-radius: 14px; }
+  .node-banner .sb-ico { width: 42px; height: 42px; border-radius: 12px; }
+  .node-banner .sb-title { font-size: 21px; }
+  .node-banner .sb-eyebrow { margin-bottom: 4px; font-size: 9px; }
+  .node-banner #nodeSummary { flex-basis: 100%; padding: 0; border: 0; font-size: 12px; }
+}
+
 /* ============ Step1 导入 ============ */
 .method-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 13px; }
 .method-card {
@@ -1008,18 +1037,15 @@ html.dark .b-trojan { background: rgba(244,114,182,.12); color: #f472b6; border-
   border: 1px dashed var(--border); border-radius: 12px; font-size: 12.5px; line-height: 1.7;
 }
 .error-state { color: var(--danger); border-color: rgba(248,113,113,.35); background: rgba(248,113,113,.05); }
-.node-heading, .node-heading-title, .node-toolbar { display: flex; align-items: center; gap: 12px; }
-.node-heading { justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px; }
-.node-heading-title { gap: 14px; flex-wrap: wrap; }
-.node-heading-title h2 { font-size: 20px; letter-spacing: -.4px; }
-.node-heading-title .panel-hint { border-left: 1px solid var(--border); padding-left: 14px; }
-.node-toolbar { gap: 10px; }
+.node-heading, .node-toolbar { display: flex; align-items: center; gap: 12px; }
+.node-heading { flex-wrap: wrap; margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.node-toolbar { gap: 10px; margin-left: auto; }
 .node-toolbar .btn { height: 38px; white-space: nowrap; }
 .node-toolbar .sort-toggle { margin-left: 0; }
 .node-search-box { position: relative; display: flex; align-items: center; min-width: 0; }
 .node-search-box svg { position: absolute; left: 12px; color: var(--text-faint); pointer-events: none; }
 .node-search { width: clamp(220px, 23vw, 340px); height: 38px; padding: 8px 12px 8px 36px; border-radius: 11px; background: var(--input-bg); border: 1px solid var(--border); color: var(--text); font: 13px var(--font); outline: none; }
-.node-workspace .health-bar { display: flex; flex-wrap: wrap; margin: 0 0 18px; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 14px; }
+.node-workspace .health-bar { display: flex; flex-wrap: wrap; margin: 0; gap: 12px; }
 .node-workspace .health-bar[hidden] { display: none; }
 #healthText { order: -1; }
 .node-workspace .health-legend { padding-left: 12px; border-left: 1px solid var(--border); }
@@ -1137,8 +1163,6 @@ html:has(.node-form-panel[open]) { overflow: hidden; }
   .node-toolbar .btn { flex: auto; justify-content: center; }
   .node-search-box { flex: 1 0 100%; }
   .node-search { width: 100%; }
-  .node-heading-title { gap: 6px 10px; }
-  .node-heading-title .panel-hint { border: none; padding: 0; }
   .node-workspace .health-bar { gap: 8px; }
   .node-workspace .health-legend { padding-left: 0; border: none; }
   .node-workspace .vps-head .panel-hint { order: 2; flex-basis: 100%; }

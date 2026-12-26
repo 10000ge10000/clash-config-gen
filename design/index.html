@@ -97,9 +97,29 @@
       </section>
 
       <section class="step-section" id="step2" role="tabpanel" aria-labelledby="step-tab-2" tabindex="0">
+        <div class="step-banner node-banner">
+          <div class="sb-ico" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round">
+              <path d="M12 8v4m-7 4v-4h14v4"/>
+              <rect x="9" y="2" width="6" height="6" rx="1.7"/><rect x="2" y="16" width="6" height="6" rx="1.7"/><rect x="16" y="16" width="6" height="6" rx="1.7"/>
+            </svg>
+          </div>
+          <div class="sb-body">
+            <div class="sb-eyebrow">Step 02 · Nodes</div>
+            <div class="node-banner-title">
+              <h2 class="sb-title">节点管理</h2>
+              <span id="nodeSummary">正在加载</span>
+            </div>
+          </div>
+          <svg class="node-links" viewBox="0 0 360 80" fill="none" stroke="currentColor" aria-hidden="true">
+            <path d="M0 40h85c28 0 29-22 56-22h72c29 0 31 22 60 22h87M47 40h97c24 0 25 22 50 22h55c25 0 26-22 51-22"/>
+            <g fill="var(--bg)" stroke-width="1.5"><circle cx="85" cy="40" r="3"/><circle cx="168" cy="18" r="4"/><circle cx="217" cy="62" r="3.5"/><circle cx="300" cy="40" r="4"/></g>
+          </svg>
+          <div class="sb-num" aria-hidden="true">02</div>
+        </div>
         <div class="panel node-workspace">
           <div class="node-heading">
-            <div class="node-heading-title"><h2>节点管理</h2><span class="panel-hint" id="nodeSummary">正在加载</span></div>
+            <span class="health-bar" id="healthBar" hidden title="从服务器真连测试每个节点：绿点可用，红点闪烁不可用。只代表节点服务本身在运行，不代表你本地网络一定能连上。"><span class="health-legend"><span class="health-dot is-ok" aria-hidden="true"></span>可用<span class="health-dot is-down" aria-hidden="true"></span>不可用</span><span id="healthText">健康检测 · 等待检测</span><button class="chip-btn" id="healthCheckBtn" type="button">立即检测</button></span>
             <div class="node-toolbar">
               <label class="node-search-box">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
@@ -109,7 +129,6 @@
               <button class="btn btn-primary" id="addNodeBtn" type="button" aria-haspopup="dialog" aria-controls="nodeFormPanel"><span aria-hidden="true">＋</span> 手动添加节点</button>
             </div>
           </div>
-          <span class="health-bar" id="healthBar" hidden title="从服务器真连测试每个节点：绿点可用，红点闪烁不可用。只代表节点服务本身在运行，不代表你本地网络一定能连上。"><span class="health-legend"><span class="health-dot is-ok" aria-hidden="true"></span>可用<span class="health-dot is-down" aria-hidden="true"></span>不可用</span><span id="healthText">健康检测 · 等待检测</span><button class="chip-btn" id="healthCheckBtn" type="button">立即检测</button></span>
           <dialog class="node-form-panel" id="nodeFormPanel" aria-labelledby="nodeFormTitle">
             <div class="node-form-head">
               <h3 id="nodeFormTitle">手动添加节点</h3>
