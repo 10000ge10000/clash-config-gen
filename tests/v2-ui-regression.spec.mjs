@@ -2665,6 +2665,8 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await expect(banner.getByRole('heading', { name: '节点管理' })).toBeVisible();
   await expect(banner.locator('#nodeSummary')).toContainText('4 个 VPS 组 · 1 个组合');
   await expect(banner.locator('.sb-num')).toHaveText('02');
+  await expect(banner.locator('.sb-desc')).toContainText('检测连通性');
+  await banner.screenshot({ path: test.info().outputPath('banner-light.png'), animations: 'disabled' });
   expect((await banner.boundingBox()).height).toBeLessThanOrEqual(100);
   await page.locator('#step2').screenshot({ path: test.info().outputPath('combined.png'), animations: 'disabled' });
   await page.locator('#themeToggle').click();
@@ -2673,6 +2675,8 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(banner.locator('#nodeSummary')).toBeVisible();
   await expect(banner.locator('.sb-num')).toBeHidden();
+  await expect(banner.locator('.sb-desc')).toBeVisible();
+  expect(await banner.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.screenshot({ path: test.info().outputPath('banner-mobile.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 1640, height: 1120 });
