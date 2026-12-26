@@ -966,6 +966,14 @@ def _load_saved_config(user: dict) -> dict:
     return get_user_config(int(user["id"]))
 
 
+def _draft_for_write(user: dict, body: dict) -> dict:
+    """在用户锁内检查，避免旧标签页或仅执行校验时把损坏字段悄悄写成空值。"""
+    saved = _load_saved_config(user)
+    if saved.get("_invalid_draft_fields") and body.get("confirm_replace_corrupt_draft") is not True:
+        raise HTTPException(status_code=409, detail="历史草稿字段损坏，原数据已保留。请备份数据库后刷新页面，确认是否覆盖。")
+    return saved
+
+
 def _subscription_data(saved_config: dict) -> dict:
     token = str(saved_config.get("token") or "")
     published = saved_config.get("published_at") or ""
@@ -1058,9 +1066,13 @@ def _bootstrap(
 def api_get_config(request: Request):
     user = _require_api_user(request)
     saved = _load_saved_config(user)
+    corrupted = bool(saved.get("_invalid_draft_fields"))
     try:
         draft, meta = _normalize_draft(saved, saved)
+        if corrupted:
+            meta["warnings"].append("历史草稿字段损坏，已载入可读取的部分，原数据仍保留在数据库中。")
     except Exception:
+        corrupted = True
         draft = {
             "proxies": [],
             "global_config": _merged_global_config(None, saved.get("global_config")),
@@ -1070,8 +1082,9 @@ def api_get_config(request: Request):
             "import_sources": [],
         }
         meta = {"warnings": ["历史草稿字段损坏，已返回安全默认配置"], "errors": []}
-    _materialize_private_urls_in_draft(user, draft, str(saved.get("token") or ""))
-    return _bootstrap(user, draft, saved, _draft_meta_warnings(meta))
+    result = _bootstrap(user, draft, saved, _draft_meta_warnings(meta))
+    result["draft_corrupted"] = corrupted
+    return result
 
 
 @app.put("/api/config")
@@ -1089,7 +1102,7 @@ def _api_put_config_sync(user: dict, body: dict) -> dict:
     # canonicalization and the draft DB write.
     with _ruleset_user_lock(user_id):
         current_user = _reload_ruleset_user(user_id)
-        saved = _load_saved_config(current_user)
+        saved = _draft_for_write(current_user, body)
         draft, meta = _normalize_draft(body, saved)
         _materialize_private_urls_in_draft(current_user, draft, str(saved.get("token") or ""))
         save_user_draft(
@@ -1480,7 +1493,7 @@ def _api_validate_sync(user: dict, body: dict) -> dict:
     # publish cleanup cannot remove a referenced version mid-check.
     with _ruleset_user_lock(user_id):
         current_user = _reload_ruleset_user(user_id)
-        saved = _load_saved_config(current_user)
+        saved = _draft_for_write(current_user, body)
         draft, meta = _normalize_draft(body, saved)
         _materialize_private_urls_in_draft(current_user, draft, str(saved.get("token") or ""))
         result = _run_validation(draft, saved.get("final_yaml") or "", meta)
@@ -1516,7 +1529,7 @@ def _api_publish_sync(user: dict, body: dict) -> dict:
     # no nested lock here; all helpers below are lock-free by design.
     with _ruleset_user_lock(user_id):
         current_user = _reload_ruleset_user(user_id)
-        saved = _load_saved_config(current_user)
+        saved = _draft_for_write(current_user, body)
         draft, meta = _normalize_draft(body, saved)
         _materialize_private_urls_in_draft(current_user, draft, str(saved.get("token") or ""))
         result = _run_validation(draft, saved.get("final_yaml") or "", meta)

@@ -762,6 +762,9 @@ def _referenced_user_rulesets_from_yaml(user_id: int, final_yaml: str, user_dir:
 
 def _referenced_user_rulesets_for_config(user_id: int, config: dict | None, user_dir: Path) -> set[Path]:
     config = config if isinstance(config, dict) else {}
+    if "custom_rule_providers_json" in config.get("_invalid_draft_fields", []):
+        # 草稿引用关系不可读时，不能把仍可能被引用的私有文件判为孤儿。
+        return _all_user_ruleset_files(user_dir)
     return (
         _referenced_user_rulesets(user_id, config, user_dir)
         | _referenced_user_rulesets_from_yaml(user_id, str(config.get("final_yaml") or ""), user_dir)

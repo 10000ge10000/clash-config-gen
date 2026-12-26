@@ -814,10 +814,8 @@ def _migrate_mihomo_proxy_fields(conn: sqlite3.Connection) -> None:
             # 解析失败不能当作空列表写回，否则原数据会永久丢失：保留原值并跳过该行。
             LOGGER.warning("subscription_configs.id=%s 的 proxies_json 解析失败，已跳过迁移并保留原值", row["id"])
             continue
-        if isinstance(proxies, list):
-            normalized_proxies = normalize_proxies_for_mihomo(
-                [proxy for proxy in proxies if isinstance(proxy, dict)]
-            )
+        if isinstance(proxies, list) and all(isinstance(proxy, dict) for proxy in proxies):
+            normalized_proxies = normalize_proxies_for_mihomo(proxies)
             normalized_json = json.dumps(normalized_proxies, ensure_ascii=False)
             if normalized_json != next_proxies_json:
                 next_proxies_json = normalized_json
@@ -849,12 +847,10 @@ def _normalize_final_yaml_proxies(final_yaml: str) -> str:
     if not isinstance(loaded_config, dict):
         return final_yaml
     proxies = loaded_config.get("proxies")
-    if not isinstance(proxies, list):
+    if not isinstance(proxies, list) or not all(isinstance(proxy, dict) for proxy in proxies):
         return final_yaml
 
-    normalized_proxies = normalize_proxies_for_mihomo(
-        [proxy for proxy in proxies if isinstance(proxy, dict)]
-    )
+    normalized_proxies = normalize_proxies_for_mihomo(proxies)
     if normalized_proxies == proxies:
         return final_yaml
     loaded_config["proxies"] = normalized_proxies
@@ -928,21 +924,37 @@ def _delete_expired_auth_sessions(
 
 
 def _decode_config_row(row: sqlite3.Row) -> dict[str, Any]:
-    def load_json(field: str, fallback: Any) -> Any:
+    invalid_fields = []
+
+    def load_json(field: str, fallback: Any, item_type: type | None = None) -> Any:
+        # 读取时仅对损坏字段降级。保留异常标记，防止回退值被当成用户主动清空的草稿。
         try:
-            return json.loads(row[field] or "")
-        except Exception:
+            value = json.loads(row[field] or "")
+        except (ValueError, TypeError, RecursionError):
+            value = None
+        if not isinstance(value, type(fallback)):
+            invalid_fields.append(field)
             return fallback
+        if item_type is not None:
+            if isinstance(value, dict):
+                valid = {key: item for key, item in value.items() if isinstance(item, item_type)}
+            else:
+                valid = [item for item in value if isinstance(item, item_type)]
+            if len(valid) != len(value):
+                invalid_fields.append(field)
+                return valid
+        return value
 
     return {
         "id": row["id"],
         "user_id": row["user_id"],
         "token": row["token"],
-        "proxies": load_json("proxies_json", []),
+        "proxies": load_json("proxies_json", [], dict),
         "global_config": load_json("global_config_json", {}),
-        "custom_rules": load_json("custom_rules_json", []),
-        "custom_rule_providers": load_json("custom_rule_providers_json", {}),
-        "import_sources": load_json("import_sources_json", []),
+        "custom_rules": load_json("custom_rules_json", [], str),
+        "custom_rule_providers": load_json("custom_rule_providers_json", {}, dict),
+        "import_sources": load_json("import_sources_json", [], dict),
+        "_invalid_draft_fields": invalid_fields,
         "selected_rule_type": row["selected_rule_type"],
         "published_rule_type": row["published_rule_type"],
         "final_yaml": row["final_yaml"] or "",

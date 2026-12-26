@@ -1495,6 +1495,47 @@ async function signInViaForm(page, username, password) {
   );
 }
 
+test('V2 历史草稿损坏时只在用户确认后覆盖，取消和单独校验都不写入', async ({ page }) => {
+  await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
+  await signInViaForm(page, adminUsername, adminPassword);
+  const username = `restore-${Date.now()}`;
+  await createPlainUser(page, username, temporaryUserPassword);
+  await page.locator('#userAvatar').click();
+  await page.locator('#userDropdown').getByRole('button', { name: /退出/ }).click();
+  const writes = [];
+  let validates = 0;
+  await page.route('**/api/config', async (route) => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON().confirm_replace_corrupt_draft);
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), draft_corrupted: true } });
+  });
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/validate')) validates += 1;
+  });
+  await signInViaForm(page, username, temporaryUserPassword);
+  await expect(page.locator('#draftStatus')).toContainText('原数据已保留');
+  await page.locator('#step-tab-4').click();
+  await page.locator('#validateBtn').click();
+  await expect(page.locator('.toast').last()).toContainText('校验会保存草稿');
+  expect(validates).toBe(0);
+  await page.locator('#step-tab-3').click();
+  const select = page.locator('#ruleSource');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await select.selectOption('none');
+  await expect(select).toHaveValue('dustinwin规则');
+  expect(writes).toEqual([]);
+  page.once('dialog', (dialog) => dialog.accept());
+  await select.selectOption('none');
+  await waitForSaved(page);
+  await select.selectOption('dustinwin规则');
+  await waitForSaved(page);
+  expect(writes).toEqual([true, undefined]);
+});
+
 test('V2 换号回归：会话过期后用另一账号登录应清空节点、订阅链接与 YAML 区', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });

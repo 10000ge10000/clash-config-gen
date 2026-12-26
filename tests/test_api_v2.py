@@ -203,6 +203,61 @@ class APITest(unittest.TestCase):
         self.assertTrue(data["ok"])
         self.assertEqual(1, data["counts"]["nodes"])
 
+    def test_damaged_draft_requires_confirmation_and_keeps_subscription_and_files(self):
+        self._login()
+        draft = self._put_draft().json()["config"]
+        published = self.client.post("/api/publish", json=draft, headers=self._headers()).json()
+        url = published["subscription_url"]
+        before = self.client.get(url)
+        self.assertEqual(200, before.status_code)
+        directory = api._ruleset_user_dir(1)
+        directory.mkdir(parents=True, exist_ok=True)
+        version = directory / ("private--" + "e" * 64 + ".yaml")
+        version.write_bytes(b"payload: []")
+        broken = '{"private":{"path":'
+        with storage._db() as conn:
+            conn.execute("UPDATE subscription_configs SET custom_rule_providers_json=? WHERE user_id=1", (broken,))
+        storage.init_db()
+        data = self.client.get("/api/config").json()
+        self.assertTrue(data["draft_corrupted"])
+        self.assertEqual(draft["proxies"], data["config"]["proxies"])
+        self.assertTrue(any("历史草稿字段损坏" in item for item in data["warnings"]))
+        for method, endpoint in (("PUT", "/api/config"), ("POST", "/api/validate"), ("POST", "/api/publish")):
+            for confirmation in (None, "false", False):
+                with self.subTest(endpoint=endpoint, confirmation=confirmation):
+                    body = dict(data["config"], confirm_replace_corrupt_draft=confirmation)
+                    result = self.client.request(method, endpoint, headers=self._headers(), json=body)
+                    self.assertEqual(409, result.status_code)
+        with storage._db() as conn:
+            row = conn.execute("SELECT custom_rule_providers_json FROM subscription_configs WHERE user_id=1").fetchone()
+            self.assertEqual(broken, row[0])
+        with api._ruleset_user_lock(1):
+            self.assertEqual([], api._cleanup_unreferenced_user_rulesets(1, storage.get_user_config(1)))
+        deleted = self.client.post(
+            "/api/ruleset/delete", headers=self._headers(), json={"path": f"./ruleset/users/1/{version.name}"},
+        )
+        self.assertEqual(409, deleted.status_code)
+        self.assertTrue(version.is_file())
+        self.assertEqual(before.content, self.client.get(url).content)
+        confirmed = self._put_draft({**data["config"], "confirm_replace_corrupt_draft": True})
+        self.assertEqual(200, confirmed.status_code)
+        self.assertFalse(self.client.get("/api/config").json()["draft_corrupted"])
+        self.assertEqual(before.content, self.client.get(url).content)
+
+    def test_startup_never_discards_unreadable_entries_from_mixed_lists(self):
+        self._login()
+        draft = self._put_draft().json()["config"]
+        mixed = json.dumps(draft["proxies"] + [None])
+        with storage._db() as conn:
+            conn.execute("UPDATE subscription_configs SET proxies_json=?, custom_rules_json='{}' WHERE user_id=1", (mixed,))
+        storage.init_db()
+        with storage._db() as conn:
+            self.assertEqual(mixed, conn.execute("SELECT proxies_json FROM subscription_configs WHERE user_id=1").fetchone()[0])
+        data = self.client.get("/api/config").json()
+        self.assertTrue(data["draft_corrupted"])
+        self.assertEqual(draft["proxies"], data["config"]["proxies"])
+        self.assertEqual([], data["config"]["custom_rules"])
+
     def test_put_draft_recomputes_import_source_counts(self):
         self._login()
         body = {

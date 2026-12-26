@@ -310,6 +310,11 @@
       setText("draftStatus", "草稿保存失败：" + state.saveError);
       return;
     }
+    if (state.draftCorrupted && !state.draftCorruptionAcknowledged) {
+      statusLabel("草稿异常", "warn");
+      setText("draftStatus", "历史草稿有字段无法读取，原数据已保留");
+      return;
+    }
     if (state.dirtyGeneration !== state.savedGeneration) {
       statusLabel("草稿未保存", "warn");
       setText("draftStatus", "草稿有未保存修改，正在等待保存");
@@ -478,6 +483,7 @@
   function draftPayload() {
     var payload = {};
     DRAFT_KEYS.forEach(function (key) { payload[key] = clone(state.config[key]); });
+    if (state.draftCorrupted && state.draftCorruptionAcknowledged) payload.confirm_replace_corrupt_draft = true;
     return payload;
   }
 
@@ -510,10 +516,11 @@
     if (Array.isArray(payload.all_targets)) changed.targets = replaceServerField("allTargets", payload.all_targets);
     if (Array.isArray(payload.dual_protocol_suggestions)) changed.dualSuggestions = replaceServerField("dualSuggestions", payload.dual_protocol_suggestions);
     if (Array.isArray(payload.warnings)) replaceServerField("warnings", payload.warnings);
-    if (Array.isArray(payload.warnings) && payload.warnings.some(function (warning) {
+    if (payload.draft_corrupted === true || (Array.isArray(payload.warnings) && payload.warnings.some(function (warning) {
       return String(warning).indexOf("历史草稿字段损坏") >= 0;
-    })) {
+    }))) {
       state.draftCorrupted = true;
+      state.draftCorruptionAcknowledged = false;
     } else if (payload.config || payload.proxies) {
       state.draftCorrupted = false;
       state.draftCorruptionAcknowledged = false;
@@ -673,6 +680,7 @@
     state.saveSequence = state.saveSequence
       .catch(function () {})
       .then(function () {
+        if (isStale(epoch)) return;
         return apiRequest("/api/config", {
           method: "PUT",
           body: snapshot
@@ -723,10 +731,9 @@
   // 返回 true 表示修改已登记并排队保存；返回 false 表示用户取消、本地修改已回滚，
   // 调用方应停止后续的保存/提示流程。
   function markDirty() {
-    // 历史草稿解析失败时后端返回空草稿；第一次改动保存前必须让用户明确知晓
-    // 保存会覆盖原始数据，避免静默清空。
+    // 部分字段无法恢复时，第一次保存前提示用户会覆盖原始数据。
     if (state.draftCorrupted && !state.draftCorruptionAcknowledged) {
-      var proceed = window.confirm("检测到服务器上的历史草稿字段损坏，当前显示的是空草稿。\n\n继续保存将用当前内容覆盖原始草稿（包括全部节点与规则）。确定继续吗？");
+      var proceed = window.confirm("历史草稿有字段无法读取，当前显示的内容可能不完整。建议先备份数据库。\n\n继续保存会覆盖原始草稿，无法读取的节点或规则可能丢失。确定继续吗？");
       if (!proceed) {
         rollbackToServerDraft();
         return false;
@@ -4809,6 +4816,10 @@
 
   async function validateDraft() {
     if (state.validateInFlight) return;
+    if (state.draftCorrupted && !state.draftCorruptionAcknowledged) {
+      showToast("校验会保存草稿。请先备份或恢复数据库，再编辑并确认是否覆盖。", "error");
+      return;
+    }
     state.validateInFlight = true;
     var epoch = state.authEpoch;
     var button = $("validateBtn");

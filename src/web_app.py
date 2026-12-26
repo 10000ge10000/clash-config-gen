@@ -2292,6 +2292,10 @@ if 'global_config' not in st.session_state:
 
 current_user = st.session_state.auth_user
 saved_config = get_user_config(current_user["id"])
+if saved_config.get("_invalid_draft_fields"):
+    st.warning("历史草稿有字段无法读取，原数据已保留。建议先备份或恢复数据库。")
+    if not st.checkbox("我已了解继续编辑可能覆盖损坏的原数据", key=f"allow_draft_recovery_{current_user['id']}"):
+        st.stop()
 if st.session_state.get("session_loaded_user_id") != current_user["id"]:
     # 切换账号时必须先回到干净默认态，再加载当前用户配置。
     # 否则新用户空配置会继续沿用上一位用户的 session_state，下载到错误账号的 YAML。
