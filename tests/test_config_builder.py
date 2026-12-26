@@ -1466,14 +1466,35 @@ class DualProtocolFallbackTest(unittest.TestCase):
             groups = self.groups(self.build(generation_profile=profile, dual_protocol_fallback=True, dual_protocol_groups=saved))
             self.assertEqual("fallback", groups["ALI"]["type"])
             self.assertEqual(expected, groups["ALI"]["proxies"])
-            self.assertEqual(expected, groups["单协议节点"]["proxies"])
-            self.assertEqual(["ALI", "Hw/SG"], groups["Auto - UrlTest"]["proxies"])
+            raw = [node for leaf in leaves for node in leaf["members"]]
+            self.assertEqual(raw, groups["单协议节点"]["proxies"])
+            self.assertEqual(["ALI", "ALI1", "Hw/SG", "ALI2", "ALI3"], groups["Auto - UrlTest"]["proxies"])
             for leaf in leaves:
                 self.assertEqual(leaf["members"], groups[leaf["name"]]["proxies"])
-                self.assertNotIn(leaf["name"], groups["Proxy"]["proxies"])
+                self.assertIn(leaf["name"], groups["Proxy"]["proxies"])
             if profile != "minimal":
                 self.assertIn("ALI", groups["AI Suite"]["proxies"])
-                self.assertNotIn("ALI1", groups["AI Suite"]["proxies"])
+                self.assertIn("ALI1", groups["AI Suite"]["proxies"])
+            # 组合独立排序。隐藏原组或单节点只影响客户端候选，不影响实际节点与回落协议。
+            ordered = [dict(saved[0], client_index=3), *saved[1:]]
+            hidden = ["vps:ALI1", "vps:ALI2", "node:Hw/SG"]
+            opts = dict(generation_profile=profile, dual_protocol_fallback=True, dual_protocol_groups=ordered)
+            config = self.build(**opts, client_hidden=hidden)
+            filtered = self.groups(config)
+            self.assertEqual(["ALI", "ALI3"], filtered["Auto - UrlTest"]["proxies"])
+            self.assertEqual(["Auto - UrlTest", "DIRECT", "ALI", "ALI3", "单协议节点"], filtered["Proxy"]["proxies"])
+            self.assertEqual(expected, filtered["ALI"]["proxies"])
+            self.assertEqual(raw, filtered["单协议节点"]["proxies"])
+            self.assertEqual(groups["ALI1"], filtered["ALI1"])
+            self.assertEqual(len(self.PROXIES), len(config["proxies"]))
+            if profile != "minimal":
+                self.assertNotIn("ALI1", filtered["AI Suite"]["proxies"])
+                self.assertNotIn("Hw/SG", filtered["Global TV"]["proxies"])
+            restored = self.groups(self.build(**opts))
+            self.assertEqual(["ALI1", "Hw/SG", "ALI2", "ALI", "ALI3"], restored["Auto - UrlTest"]["proxies"])
+            only_leaves = self.groups(self.build(**opts, client_hidden=["vps:ALI"]))
+            self.assertNotIn("ALI", only_leaves["Proxy"]["proxies"])
+            self.assertIn("ALI1", only_leaves["Proxy"]["proxies"])
         # 子组失效后不丢节点。剩一台时恢复原入口。
         saved[1]["members"].pop()
         saved[2]["members"].pop()
@@ -1482,6 +1503,30 @@ class DualProtocolFallbackTest(unittest.TestCase):
         self.assertIn("ALI3", groups["Proxy"]["proxies"])
         self.assertIn("Dedi-TUIC", groups["Proxy"]["proxies"])
         self.assertTrue(any("保留原组" in warning for warning in _dual_protocol_group_errors(draft)[1]))
+
+    def test_client_visibility_validation_and_flat_nodes(self):
+        from fastapi import HTTPException
+        from draft_service import _normalize_draft
+
+        def normalize(**gc):
+            return _normalize_draft({"proxies": self.PROXIES, "global_config": gc})[0]["global_config"]
+
+        hidden = ["node:Hw/SG", "node:missing", "node:Hw/SG", "vps:missing"]
+        self.assertEqual(["node:Hw/SG"], normalize(client_hidden=hidden)["client_hidden"])
+        for profile in ("minimal", "openclash-router"):
+            groups = self.groups(self.build(generation_profile=profile, client_hidden=hidden))
+            self.assertNotIn("Hw/SG", groups["Auto - UrlTest"]["proxies"])
+            self.assertNotIn("Hw/SG", groups["Proxy"]["proxies"])
+        for bad in ("Solo", [1], ["unknown:foo"]):
+            with self.assertRaises(HTTPException):
+                normalize(client_hidden=bad)
+        combo = {"name": "C", "members": [], "subgroups": [], "client_index": 2}
+        self.assertEqual([combo], normalize(dual_protocol_groups=[combo])["dual_protocol_groups"])
+        for bad in (True, -1, "2", 9999):
+            with self.assertRaises(HTTPException):
+                normalize(dual_protocol_groups=[dict(combo, client_index=bad)])
+        empty = self.build(client_hidden=["node:" + n["name"] for n in self.PROXIES])
+        self.assertTrue(any("一键恢复" in e for e in validate_config(empty)[0]))
 
     def test_combined_vps_rejects_invalid_references(self):
         from fastapi import HTTPException

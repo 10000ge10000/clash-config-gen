@@ -339,6 +339,7 @@ def build_config(
             url_test_tolerance=url_test_tolerance,
             dual_protocol_priority=dual_protocol_priority,
             dual_protocol_groups=dual_protocol_groups,
+            client_hidden=global_config.get("client_hidden"),
         )
     else:
         final_proxy_groups = generate_proxy_groups(
@@ -348,6 +349,7 @@ def build_config(
             url_test_tolerance=url_test_tolerance,
             dual_protocol_priority=dual_protocol_priority,
             dual_protocol_groups=dual_protocol_groups,
+            client_hidden=global_config.get("client_hidden"),
         )
 
     final_config: dict[str, Any] = {
@@ -575,15 +577,12 @@ def generate_minimal_proxy_groups(
     url_test_tolerance: int = DEFAULT_URL_TEST_TOLERANCE,
     dual_protocol_priority: str | None = None,
     dual_protocol_groups: list[dict[str, Any]] | None = None,
+    client_hidden: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     proxies = [proxy for proxy in proxies if isinstance(proxy, dict) and proxy.get("name")]
-    auto_members = choice_members = [proxy["name"] for proxy in proxies]
-    vps_groups: list = []
-    single_group = None
-    if dual_protocol_priority:
-        vps_groups, auto_members, choice_members, single_group = plan_dual_protocol_groups(
-            proxies, dual_protocol_priority, dual_protocol_groups
-        )
+    vps_groups, auto_members, choice_members, single_group = plan_dual_protocol_groups(
+        proxies, dual_protocol_priority, dual_protocol_groups if dual_protocol_priority else [], client_hidden
+    )
     return [
         {
             "name": "Auto - UrlTest",
@@ -740,6 +739,8 @@ def validate_config_structure(
             errors.append("策略组格式错误，请检查组名和成员列表")
             continue
         members = group.get("proxies", [])
+        if not members and group.get("name") == "Auto - UrlTest" and proxies:
+            errors.append("客户端顺序至少需要保留一个入口，请点击一键恢复")
         for target in members:
             if not isinstance(target, str) or target not in valid_targets:
                 errors.append(f"策略组 '{group.get('name')}' 引用了不存在的节点/组: '{target}'")

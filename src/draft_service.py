@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from api_errors import _safe_error_text
 from config_builder import DEFAULT_RULE_TYPE, DUSTINWIN_PROVIDERS_MAP, LEGACY_RULE_TYPES, is_no_base_rule_type
 from config_builder import builtin_ruleset_names, rename_legacy_rule_target, rename_legacy_target
-from config_builder import build_config, build_yaml, validate_config
+from config_builder import build_config, build_yaml, dual_protocol_suggestions, validate_config
 from config_defaults import apply_v2_global_defaults, build_default_global_config
 from clash_meta_gen import RESERVED_GROUP_NAMES
 from mihomo_validator import validate_with_mihomo
@@ -90,6 +90,11 @@ def _normalize_dual_protocol_groups(raw_groups, proxies: list[dict]) -> list[dic
             if members or not isinstance(children, list) or not all(isinstance(child, str) for child in children):
                 raise HTTPException(status_code=400, detail=f"第 {index} 个组合只能包含 VPS 组名数组，不能混入节点")
             normalized["subgroups"] = list(dict.fromkeys(child.strip() for child in children if child.strip()))
+            if "client_index" in group:
+                position = group["client_index"]
+                if type(position) is not int or not 0 <= position < MAX_DRAFT_PROXIES + MAX_DUAL_PROTOCOL_GROUPS:
+                    raise HTTPException(status_code=400, detail="组合的客户端排序位置无效")
+                normalized["client_index"] = position
         groups.append(normalized)
     # 只允许一层组合，避免自引用、循环和同一个 VPS 被多个组合重复接管。
     leaf_names = {g["name"] for g in groups if "subgroups" not in g}
@@ -191,6 +196,17 @@ def _normalize_draft(body: dict, saved_config: dict | None = None) -> tuple[dict
     )
     if global_config["dual_protocol_groups"] is None:
         global_config.pop("dual_protocol_groups")
+    if "client_hidden" in global_config:
+        hidden = global_config.pop("client_hidden")
+        if not isinstance(hidden, list) or not all(isinstance(key, str) and key.startswith(("vps:", "node:")) for key in hidden):
+            raise HTTPException(status_code=400, detail="客户端移除项必须是节点或 VPS 组标识数组")
+        groups = global_config.get("dual_protocol_groups")
+        if groups is None:
+            groups = dual_protocol_suggestions(normalized_proxies, global_config)
+        known = {"node:" + p["name"] for p in normalized_proxies} | {"vps:" + g["name"] for g in groups}
+        kept = list(dict.fromkeys(key for key in hidden if key in known))
+        if kept:
+            global_config["client_hidden"] = kept
     for override_key in ("dustinwin_provider_targets",):
         overrides = global_config.get(override_key)
         if overrides is None:

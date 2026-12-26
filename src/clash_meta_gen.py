@@ -294,7 +294,7 @@ def sanitize_dual_protocol_groups(all_proxies, groups):
     return result
 
 
-def plan_dual_protocol_groups(all_proxies, priority="udp", explicit_groups=None):
+def plan_dual_protocol_groups(all_proxies, priority="udp", explicit_groups=None, client_hidden=None):
     """双协议回落的分组规划。
 
     explicit_groups 为用户在节点页确认的 VPS 组（[{name, members}]）；为 None 表示老账号还没确认过，
@@ -302,9 +302,9 @@ def plan_dual_protocol_groups(all_proxies, priority="udp", explicit_groups=None)
 
     返回 (vps_groups, auto_members, choice_members, single_group)：
     - vps_groups：[(组名, 成员，第一个为主用)]；
-    - auto_members：Auto - UrlTest 的成员，即各 VPS 组加上未合并的节点，按节点列表顺序排列；
+    - auto_members：按客户端顺序排列的可见组合、VPS 组和单节点。
     - choice_members：Proxy 与各应用分组的成员，在 auto_members 后追加一个「单协议节点」子分组入口；
-    - single_group：(子分组名, 已合并的原始节点名)，按 VPS 组在 auto_members 中的顺序展开、组内主用在前；没有合并时为 None。
+    - single_group：(子分组名, 已合并的原始节点名)，按原组展开、组内主用在前；没有合并时为 None。
       需要强制某个协议时，先在分组里选子分组，再在子分组里选具体节点，分组本身不再平铺重复节点。
     """
     if explicit_groups is None:
@@ -312,10 +312,12 @@ def plan_dual_protocol_groups(all_proxies, priority="udp", explicit_groups=None)
     else:
         vps_groups = sanitize_dual_protocol_groups(all_proxies, explicit_groups)
     group_of = {member: name for name, members in vps_groups for member in members}
-    # 保留原组供链式代理等显式引用。组合按机器顺序展开节点，让 mihomo 直接探测每个协议，
+    # 组合与原组各有独立入口。组合按机器顺序展开节点，让 mihomo 直接探测每个协议，
     # 某台机器所有协议都不可用时再切换到下一台。组合不能再被其他组合引用。
     leaves = dict(vps_groups)
     claimed = set()
+    parents = {}
+    positioned = []
     for group in explicit_groups or []:
         if not isinstance(group, dict) or "subgroups" not in group:
             continue
@@ -326,24 +328,34 @@ def plan_dual_protocol_groups(all_proxies, priority="udp", explicit_groups=None)
         members = [member for child in children for member in leaves[child]]
         vps_groups.append((name, members))
         claimed.update(children)
-        group_of.update(dict.fromkeys(members, name))
-
-    # 顺序统一由节点列表决定：VPS 组出现在它第一个成员的位置（节点页“排序”窗口按这个规则写入节点顺序）。
-    auto_members = []
-    paired_nodes = []
-    for proxy in all_proxies:
-        proxy_name = str(proxy["name"])
-        if proxy_name in group_of:
-            if group_of[proxy_name] not in auto_members:
-                auto_members.append(group_of[proxy_name])
-            paired_nodes.append(proxy_name)
+        if "client_index" in group:
+            positioned.append((group["client_index"], name))
         else:
-            auto_members.append(proxy_name)
-    if not paired_nodes:
-        return vps_groups, auto_members, list(auto_members), None
-    # 「单协议节点」按整体顺序排列：VPS 组按它在客户端里的位置展开，组内按主备顺序，而不是节点添加的先后。
+            parents.update(dict.fromkeys(children, name))
+
+    # 组合默认紧挨第一个原组，手动排序后有独立位置。原组顺序仍由节点列表决定。
+    entries = []
+    seen = set()
+    for proxy in all_proxies:
+        node = str(proxy["name"])
+        leaf = group_of.get(node)
+        if not leaf:
+            entries.append(node)
+            continue
+        for name in (parents.get(leaf), leaf):
+            if name and name not in seen:
+                entries.append(name)
+                seen.add(name)
+    for index, name in sorted(positioned, key=lambda pair: pair[0]):
+        entries.insert(index, name)
+
     members_of = dict(vps_groups)
-    paired_nodes = [member for item in auto_members for member in members_of.get(item, [])]
+    hidden = set(client_hidden or [])
+    auto_members = [name for name in entries if ("vps:" if name in members_of else "node:") + name not in hidden]
+    if not vps_groups:
+        return vps_groups, auto_members, list(auto_members), None
+    # 移除客户端入口不改回落关系和单协议节点列表。按原组展开，避免组合重复列出成员。
+    paired_nodes = [member for item in entries for member in leaves.get(item, [])]
     taken = {str(proxy.get("name")) for proxy in all_proxies} | RESERVED_GROUP_NAMES
     if explicit_groups is not None:
         # 用户确认的组名可能恰好是「单协议节点」，子分组需要避开；自动建议已预先避开。
@@ -384,32 +396,25 @@ def generate_proxy_groups(
     url_test_tolerance=DEFAULT_URL_TEST_TOLERANCE,
     dual_protocol_priority=None,
     dual_protocol_groups=None,
+    client_hidden=None,
 ):
     """dual_protocol_priority 为 "udp"/"tcp" 时启用双协议回落模式，None 时保持原有平铺结构。
 
     dual_protocol_groups 为用户确认的 VPS 组；None 表示按 server 自动合并。
     """
     groups = []
-    vps_groups = []
-    auto_proxies = all_proxies
-    proxy_choices = all_proxies
-    single_group = None
-    if dual_protocol_priority:
-        vps_groups, auto_members, choice_members, single_group = plan_dual_protocol_groups(
-            all_proxies, dual_protocol_priority, dual_protocol_groups
-        )
-        auto_proxies = [{"name": name} for name in auto_members]
-        # Proxy 与各应用/流媒体分组都列合并后的成员（VPS 回落组 + 未配对节点），
-        # 再加一个「单协议节点」子分组入口，用于强制指定协议；Auto 只测速合并后的成员。
-        proxy_choices = [{"name": name} for name in choice_members]
-        all_proxies = proxy_choices
+    vps_groups, auto_members, choice_members, single_group = plan_dual_protocol_groups(
+        all_proxies, dual_protocol_priority, dual_protocol_groups if dual_protocol_priority else [], client_hidden
+    )
+    auto_proxies = [{"name": name} for name in auto_members]
+    all_proxies = [{"name": name} for name in choice_members]
 
     # 1. 自动测速
     groups.append(create_group("Auto - UrlTest", "url-test", auto_proxies,
                                url=url_test_url, interval=url_test_interval, tolerance=url_test_tolerance))
     
     # 2. 手动选择
-    groups.append(create_group("Proxy", "select", proxy_choices,
+    groups.append(create_group("Proxy", "select", all_proxies,
                                extra_proxies=["Auto - UrlTest", "DIRECT"]))
     groups.extend(build_single_protocol_group(single_group))
     

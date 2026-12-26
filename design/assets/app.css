@@ -597,7 +597,7 @@ html.dark .b-trojan { background: rgba(244,114,182,.12); color: #f472b6; border-
 .health-legend .health-dot:last-of-type { margin-left: 6px; }
 .health-bar:not([hidden]) ~ .sort-toggle { margin-left: 0; }
 /* 客户端顺序：排序小窗口 */
-.node-layout { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 16px; align-items: start; }
+.node-layout { display: grid; grid-template-columns: minmax(0, 1fr) 254px; gap: 16px; align-items: start; }
 .node-layout:has(> .sort-panel[hidden]) { grid-template-columns: minmax(0, 1fr); }
 /* .panel 的 overflow: hidden 会让 sticky 只在面板内部生效；clip 同样裁剪圆角但不生成滚动容器。 */
 .panel:has(.node-layout) { overflow: clip; }
@@ -610,6 +610,8 @@ html.dark .b-trojan { background: rgba(244,114,182,.12); color: #f472b6; border-
 .sort-panel[hidden] { display: none; }
 .sort-head { display: flex; align-items: center; justify-content: space-between; }
 .sort-title { font-size: 14px; font-weight: 700; }
+.sort-restore { margin-left: auto; margin-right: 4px; font-size: 11px; }
+.sort-restore:disabled { opacity: .5; cursor: not-allowed; }
 .sort-close { display: none; padding: 2px 9px; }
 .sort-desc { display: block; font-size: 11.5px; color: var(--text-faint); margin: 2px 0 10px; }
 .sort-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
@@ -634,6 +636,8 @@ html.dark .b-trojan { background: rgba(244,114,182,.12); color: #f472b6; border-
   background: transparent; border: 1px solid transparent; color: var(--text-faint); cursor: pointer;
 }
 .sort-step:hover:not(:disabled) { border-color: var(--border); color: var(--text); background: var(--input-bg); }
+.sort-step.sort-remove { width: auto; font-size: 11px; padding: 0 3px; color: var(--text-dim); }
+.sort-step.sort-remove:hover:not(:disabled) { color: var(--danger); background: rgba(244,63,94,.1); }
 .sort-step:disabled { opacity: .3; cursor: default; }
 .sort-hl { border-color: rgba(34,211,238,.85) !important; box-shadow: 0 0 0 3px rgba(34,211,238,.22) !important; }
 .sort-toggle { display: none; margin-left: auto; }

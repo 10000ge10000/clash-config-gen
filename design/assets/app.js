@@ -2342,7 +2342,7 @@
   // 不作为普通字段展示：目标覆盖在分流规则中编辑；模式由生成模式开关写入；
   // optional_globals_v2 被后端强制为 true；openclash_preset 由推荐配置写入。
   // 双协议回落的开关、默认主用协议与 VPS 组都在“节点管理”的 VPS 回落组区设置。
-  var GLOBAL_HIDDEN_KEYS = { lhie1_provider_targets: true, dustinwin_provider_targets: true, generation_profile: true, is_desktop: true, optional_globals_v2: true, openclash_preset: true, dual_protocol_fallback: true, dual_protocol_priority: true, dual_protocol_groups: true };
+  var GLOBAL_HIDDEN_KEYS = { lhie1_provider_targets: true, dustinwin_provider_targets: true, generation_profile: true, is_desktop: true, optional_globals_v2: true, openclash_preset: true, dual_protocol_fallback: true, dual_protocol_priority: true, dual_protocol_groups: true, client_hidden: true };
   function isProviderTargetKey(key) {
     return GLOBAL_HIDDEN_KEYS[key] === true;
   }
@@ -3192,6 +3192,7 @@
       var oldName = adding ? "" : String(base.name || "").trim();
       var relinked = 0;
       if (oldName && oldName !== name) {
+        updateHiddenKey("node:" + oldName, "node:" + name);
         state.config.proxies.forEach(function (node) {
           if (node && node !== merged && String(node["dialer-proxy"] || "").trim() === oldName) {
             node["dialer-proxy"] = name;
@@ -3450,7 +3451,7 @@
     return map;
   }
 
-  // 与生成器一致：按单台 VPS 的主备顺序展开组合，客户端只列生效的最外层入口。
+  // 组合按各台 VPS 的主备顺序展开，客户端同时保留组合和原组。
   function vpsPlan(groups, nodes) {
     var members = Object.create(null);
     var groupOf = Object.create(null);
@@ -3470,7 +3471,6 @@
       if (!group.name || valid.length < 2) return;
       combined.add(group.name);
       members[group.name] = valid.flatMap(function (name) { return members[name]; });
-      members[group.name].forEach(function (name) { groupOf[name] = group.name; });
     });
     var available = leaves.filter(function (group) { return members[group.name] && !parent[group.name]; });
     return { members: members, groupOf: groupOf, parent: parent, combined: combined, available: available.map(function (g) { return g.name; }) };
@@ -3592,7 +3592,7 @@
       active ? "vps-status ok" : "vps-status warn");
     status.title = active ? "VPS 回落组：主用不可用时自动切到备用" : "有效成员不足 2 个，不会生成";
     var split = vpsButton("拆分", "split", groupName, undefined, "chip-btn danger");
-    split.title = combined ? "解除组合，恢复各 VPS 组入口" : "解散该 VPS 组，成员恢复为单节点";
+    split.title = combined ? "解除组合，保留各 VPS 组" : "解散该 VPS 组，成员恢复为单节点";
     head.appendChild(split);
     card.appendChild(head);
     if (combined && !active) {
@@ -3654,7 +3654,7 @@
       appendText(comboHead, "多 VPS 回落组", "vps-title");
       appendText(comboHead, plan.available.length < 2 && !view.groups.some(function (g) { return g.subgroups; })
         ? "先在下方建立两个有效的 VPS 回落组，再组合多台 VPS。"
-        : "按顺序切换 VPS，每台的协议都不可用时再换下一台。客户端只显示组合入口。", "panel-hint");
+        : "每台 VPS 的协议都不可用时切到下一台。组合和原组默认都显示，可在“客户端顺序”里删除入口。", "panel-hint");
       var combine = vpsButton("＋ 新建组合", "combine");
       combine.disabled = plan.available.length < 2;
       combine.title = combine.disabled ? "需要至少两个有效且未加入组合的 VPS 组" : "将多台 VPS 组合成一个回落入口";
@@ -3853,6 +3853,7 @@
         var position = groups.indexOf(findVpsGroup(groups, groupName));
         if (position < 0) return false;
         groups.splice(position, 1);
+        updateHiddenKey("vps:" + groupName);
         groups.forEach(function (other) {
           if (other.subgroups) other.subgroups = other.subgroups.filter(function (name) { return name !== groupName; });
         });
@@ -3893,6 +3894,7 @@
     var relinked = 0;
     editVpsGroup(oldName, function (group, allGroups) {
       group.name = name;
+      updateHiddenKey("vps:" + oldName, "vps:" + name);
       allGroups.forEach(function (other) {
         if (other.subgroups) other.subgroups = other.subgroups.map(function (child) { return child === oldName ? name : child; });
       });
@@ -3955,7 +3957,7 @@
     panel.addEventListener("keydown", function (event) {
       if (event.key === "Enter" && event.target.dataset.vpsName !== undefined) event.target.blur();
     });
-    // 成员行拖动只调整同组内的主备顺序；VPS 组与单节点之间的先后在“客户端顺序”窗口调整。
+    // 成员行拖动只调整同组内的主备顺序。客户端入口独立排序。
     panel.addEventListener("dragstart", function (event) {
       var row = event.target.closest && event.target.closest(".vps-member");
       if (!row) return;
@@ -4163,39 +4165,94 @@
   }
 
   // ============ 客户端顺序：排序小窗口 ============
-  // 只负责顺序：VPS 组与单节点混排，从上到下就是 Proxy 等分组里的顺序（「单协议节点」固定在最后）。
-  // 排序结果直接写进节点列表：VPS 组出现在它第一个成员的位置，拖动 VPS 组时组内成员一起挪动并保持相邻。
+  // 删除只隐藏客户端候选项。保留节点与组定义，原组、组合和单节点分别排序。
   var sortDrag = null;
 
-  function sortItems() {
+  function updateHiddenKey(oldKey, newKey) {
+    var gc = state.config.global_config || {};
+    if (!Array.isArray(gc.client_hidden)) return;
+    gc.client_hidden = gc.client_hidden.map(function (key) { return key === oldKey ? newKey : key; }).filter(Boolean);
+    if (!gc.client_hidden.length) delete gc.client_hidden;
+  }
+
+  function sortItems(includeHidden) {
     var view = dualProtocolView();
     var proxies = Array.isArray(state.config.proxies) ? state.config.proxies : [];
     var plan = vpsPlan(view.enabled ? view.groups : [], proxyByName());
     var groupOf = plan.groupOf;
     var items = [];
-    var seen = Object.create(null);
+    var seen = new Set();
+    var positioned = [];
+    function addGroup(name) {
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      var item = { kind: "vps", name: name, combined: plan.combined.has(name), key: "vps:" + name, groupOf: groupOf };
+      if (item.combined) {
+        var group = findVpsGroup(view.groups, name);
+        if (Number.isInteger(group.client_index)) {
+          positioned.push({ index: group.client_index, item: item });
+          return;
+        }
+      }
+      items.push(item);
+    }
     proxies.forEach(function (node) {
       if (!node) return;
       var name = String(node.name);
       var group = groupOf[name];
       if (group) {
-        if (seen[group]) return;
-        seen[group] = true;
-        items.push({ kind: "vps", name: group, combined: plan.combined.has(group), key: "vps:" + group, groupOf: groupOf });
+        var parent = plan.parent[group];
+        if (plan.combined.has(parent)) addGroup(parent);
+        addGroup(group);
       } else {
         items.push({ kind: "node", name: name, key: "node:" + name, node: node, groupOf: groupOf });
       }
     });
-    return items;
+    positioned.sort(function (a, b) { return a.index - b.index; }).forEach(function (entry) {
+      items.splice(entry.index, 0, entry.item);
+    });
+    if (includeHidden) return items;
+    var hidden = new Set((state.config.global_config || {}).client_hidden || []);
+    return items.filter(function (item) { return !hidden.has(item.key); });
   }
 
-  // 按新的条目顺序重排节点列表；返回是否发生变化。
+  function changeClientVisibility(key) {
+    var gc = state.config.global_config;
+    if (key) {
+      var items = sortItems();
+      var current = items.find(function (item) { return item.key === key; });
+      if (items.length < 2 || !current) return;
+      highlightSortTarget(current, false);
+      gc.client_hidden = (gc.client_hidden || []).concat(key);
+    } else {
+      delete gc.client_hidden;
+    }
+    if (!markDirty()) return;
+    renderSortPanel();
+    var focus = $("sortPanel").querySelector(key ? ".sort-restore" : ".sort-item");
+    if (focus) focus.focus({ preventScroll: true });
+  }
+
   function applySortOrder(items) {
     var list = state.config.proxies;
     if (!Array.isArray(list) || !items.length) return false;
     var groupOf = items[0].groupOf || {};
+    // 只重排可见位置，让隐藏项恢复时回到原来的位置。组合本身不重复移动原组的节点。
+    var hidden = new Set((state.config.global_config || {}).client_hidden || []);
+    var cursor = 0;
+    var movedCombo = false;
+    var ordered = sortItems(true).map(function (item) { return hidden.has(item.key) ? item : items[cursor++]; });
+    ordered.forEach(function (item, index) {
+      if (!item.combined) return;
+      var group = findVpsGroup(state.config.global_config.dual_protocol_groups, item.name);
+      if (group && group.client_index !== index) {
+        group.client_index = index;
+        movedCombo = true;
+      }
+    });
     var next = [];
-    items.forEach(function (item) {
+    ordered.forEach(function (item) {
+      if (item.combined) return;
       if (item.kind === "node") {
         if (item.node && list.indexOf(item.node) >= 0) next.push(item.node);
         return;
@@ -4207,7 +4264,7 @@
     // 兜底：任何没被条目覆盖的节点保持原相对顺序追加在后面，绝不丢节点。
     list.forEach(function (node) { if (next.indexOf(node) < 0) next.push(node); });
     var changed = next.some(function (node, index) { return node !== list[index]; });
-    if (!changed) return false;
+    if (!changed && !movedCombo) return false;
     list.length = 0;
     Array.prototype.push.apply(list, next);
     if (!markDirty()) return false;
@@ -4271,7 +4328,8 @@
     if (!panel) return;
     var items = sortItems();
     sortDrag = null;
-    panel.hidden = state.loading || (items.length < 2 && !items.some(function (item) { return item.combined; }));
+    var hiddenCount = ((state.config.global_config || {}).client_hidden || []).length;
+    panel.hidden = state.loading || (items.length < 2 && !hiddenCount);
     var toggle = $("sortToggleBtn");
     if (toggle) toggle.hidden = panel.hidden;
     clearElement(panel);
@@ -4282,11 +4340,16 @@
     var head = document.createElement("div");
     head.className = "sort-head";
     appendText(head, "客户端顺序", "sort-title");
+    var restore = makeButton("一键恢复", "chip-btn sort-restore", function () { changeClientVisibility(); });
+    restore.disabled = !hiddenCount;
+    restore.title = hiddenCount ? "恢复已删除的 " + hiddenCount + " 个客户端入口" : "没有已删除的入口";
+    head.appendChild(restore);
     var close = makeButton("×", "chip-btn sort-close", function () { setSortDrawer(false); });
     close.setAttribute("aria-label", "收起排序窗口");
     head.appendChild(close);
     panel.appendChild(head);
-    appendText(panel, "拖动排序，即 Proxy 等分组里的顺序", "sort-desc");
+    appendText(panel, hiddenCount ? "已移除 " + hiddenCount + " 个入口，节点和分组仍保留" :
+      "拖动排序，删除仅移除客户端入口", "sort-desc").setAttribute("role", "status");
     var list = document.createElement("ol");
     list.className = "sort-list";
     items.forEach(function (item, index) {
@@ -4311,6 +4374,11 @@
       down.setAttribute("aria-label", "把 " + item.name + " 下移一位");
       row.appendChild(up);
       row.appendChild(down);
+      var remove = makeButton("删除", "sort-step sort-remove", null);
+      remove.disabled = items.length < 2;
+      remove.title = remove.disabled ? "至少保留一个客户端入口" : "只从客户端顺序删除，保留节点和分组";
+      remove.setAttribute("aria-label", "从客户端顺序删除 " + item.name);
+      row.appendChild(remove);
       list.appendChild(row);
     });
     panel.appendChild(list);
@@ -4360,6 +4428,10 @@
       var step = event.target.closest("[data-sort-step]");
       var row = event.target.closest(".sort-item");
       if (!row) return;
+      if (event.target.closest(".sort-remove")) {
+        changeClientVisibility(row.dataset.sortKey);
+        return;
+      }
       if (step) {
         stepSortItem(row.dataset.sortKey, Number(step.dataset.sortStep));
         return;
@@ -4525,6 +4597,7 @@
     if (rejectIfEditing(index)) return;
     if (!window.confirm("确定删除节点“" + String(node.name || "") + "”？")) return;
     state.config.proxies.splice(index, 1);
+    updateHiddenKey("node:" + node.name);
     if (!markDirty()) return;
     renderNodes();
     renderStats();
@@ -5338,8 +5411,8 @@
           state.nodeProtocol,
           form.open ? String(form.index) + objectId(form.ref) : "-",
           state.loading,
-          JSON.stringify(Object.keys(dualProtocolView().assigned)),
-          dualProtocolView().groups.length,
+          JSON.stringify(dualProtocolView().groups),
+          JSON.stringify((state.config.global_config || {}).client_hidden),
           dualProtocolView().enabled
         ].join("|");
       },
