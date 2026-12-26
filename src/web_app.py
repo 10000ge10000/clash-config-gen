@@ -3015,9 +3015,9 @@ if not st.session_state.proxies_data and not (saved_config.get("final_yaml") or 
     st.warning("当前账号尚未配置节点。请先导入或添加节点，检查通过后再发布订阅。")
 
 
+# 已用 key 跟踪当前页。把当前选项反复传给 default 会改变组件 ID，导致重跑时跳回旧页。
 dashboard_tab, tab1, tab2, tab3, tab4 = st.tabs(
     list(WORKSPACE_TABS),
-    default=st.session_state.workspace_tabs,
     key="workspace_tabs",
     on_change="rerun",
 )

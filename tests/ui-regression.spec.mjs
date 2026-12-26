@@ -117,6 +117,9 @@ test('节点工作流和响应式契约保持可用', async ({ page }) => {
   await expect(components).toHaveCount(3, { timeout: 30_000 });
   const firstHandle = components.nth(0).contentFrame().getByRole('button');
   const lastHandle = components.nth(2).contentFrame().getByRole('button');
+  await expect(firstHandle).toHaveAccessibleName(/拖动 Alpha 排序/);
+  await expect(lastHandle).toHaveAccessibleName(/拖动 Gamma 排序/);
+  await expect(page.locator('[data-testid="stStatusWidget"]')).toHaveCount(0, { timeout: 10_000 });
   await firstHandle.dragTo(lastHandle);
   await expect(page.locator('.node-card-summary strong')).toHaveText(['Beta', 'Gamma', 'Alpha']);
 
@@ -142,6 +145,24 @@ test('节点工作流和响应式契约保持可用', async ({ page }) => {
   await openWorkspaceTab(page, '节点管理');
   await expect(page.locator('[data-testid="stCustomComponentV1"]')).toHaveCount(3, { timeout: 30_000 });
   await expect(page.locator('.node-card-summary').filter({ hasText: 'Beta' })).toContainText('2.2.2.2:1002');
+
+  // 编辑第二个节点时先移除其前一行，编辑内容和保存目标都应跟着同一节点移动。
+  await page.getByRole('button', { name: '编辑', exact: true }).nth(1).click();
+  await expect(editor).toHaveValue(/name: Gamma/);
+  const renamed = (await editor.inputValue()).replace('name: Gamma', 'name: Gamma-Edited');
+  await editor.fill(renamed);
+  await editor.blur();
+  await expect(page.locator('[data-testid="stStatusWidget"]')).toHaveCount(0, { timeout: 10_000 });
+  await page.getByRole('button', { name: '移除', exact: true }).first().click();
+  await expect(page.locator('.node-card-summary strong')).toHaveText(['Gamma', 'Alpha']);
+  await expect(page.locator('.node-inline-editor-title')).toContainText('Gamma');
+  await expect(editor).toHaveValue(renamed);
+  await page.getByRole('button', { name: '保存修改' }).click();
+  await expect(page.locator('.node-card-summary strong')).toHaveText(['Gamma-Edited', 'Alpha']);
+  await expect(page.locator('[data-testid="stStatusWidget"]')).toHaveCount(0, { timeout: 10_000 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await openWorkspaceTab(page, '节点管理');
+  await expect(page.locator('.node-card-summary strong')).toHaveText(['Gamma-Edited', 'Alpha']);
 
   // Exercise the real Streamlit manual form: the checkbox must reach the
   // shared builder so the generated YAML contains the selected dialer-proxy.

@@ -104,20 +104,30 @@ def _render_node_card(idx: int, proxy: dict) -> None:
             if st.button("编辑", key=f"edit_proxy_{idx}", use_container_width=True):
                 st.session_state.editing_proxy_idx = idx
                 st.session_state.editing_proxy_data = proxy.copy()
+                # 编辑器的输入框与打开时的节点绑定，前面有行被移除时保留未保存的 YAML。
+                editor_key = f"edit_proxy_yaml_{node_key}_{idx}"
+                st.session_state.editing_proxy_key = editor_key
                 public_proxy = {key: value for key, value in proxy.items() if not str(key).startswith("_")}
-                st.session_state[f"edit_proxy_yaml_{idx}"] = yaml.dump(
+                st.session_state[editor_key] = yaml.dump(
                     [public_proxy], default_flow_style=False, allow_unicode=True, sort_keys=False
                 )
                 st.rerun()
         with col_delete:
             if st.button("移除", key=f"delete_proxy_{idx}", use_container_width=True):
-                st.session_state.proxies_data.pop(idx)
-                if st.session_state.get("editing_proxy_idx") == idx:
-                    _clear_editor()
+                _remove_proxy(idx)
                 st.rerun()
 
         if st.session_state.get("editing_proxy_idx") == idx:
             _render_inline_editor(idx, proxy)
+
+
+def _remove_proxy(idx: int) -> None:
+    st.session_state.proxies_data.pop(idx)
+    editing_idx = st.session_state.get("editing_proxy_idx")
+    if editing_idx == idx:
+        _clear_editor()
+    elif editing_idx is not None and editing_idx > idx:
+        st.session_state.editing_proxy_idx = editing_idx - 1
 
 
 def _apply_reorder(reorder_event) -> None:
@@ -140,19 +150,30 @@ def _apply_reorder(reorder_event) -> None:
     moved_proxy = proxies.pop(source_idx)
     proxies.insert(target_idx, moved_proxy)
     st.session_state.last_node_reorder_nonce = nonce
-    _clear_editor()
+    editing_idx = st.session_state.get("editing_proxy_idx")
+    if editing_idx is not None:
+        if editing_idx == source_idx:
+            st.session_state.editing_proxy_idx = target_idx
+        elif source_idx < editing_idx <= target_idx:
+            st.session_state.editing_proxy_idx = editing_idx - 1
+        elif target_idx <= editing_idx < source_idx:
+            st.session_state.editing_proxy_idx = editing_idx + 1
     st.rerun()
 
 
 def _render_inline_editor(idx: int, proxy: dict) -> None:
     editing_data = st.session_state.get("editing_proxy_data", proxy)
+    if editing_data != proxy:
+        _clear_editor()
+        st.warning("待编辑节点已发生变化，未覆盖当前内容，请重新打开编辑器。")
+        return
     st.markdown(
         f'<div class="node-inline-editor-title">正在编辑 <strong>{html.escape(str(editing_data.get("name") or "未命名节点"))}</strong></div>',
         unsafe_allow_html=True,
     )
     updated_yaml = st.text_area(
         "节点配置 YAML",
-        key=f"edit_proxy_yaml_{idx}",
+        key=st.session_state.get("editing_proxy_key", f"edit_proxy_yaml_{idx}"),
         height=280,
         help="保存前会校验 name、type、server 和 port，并保留内部兼容元数据。",
     )
@@ -177,3 +198,4 @@ def _render_inline_editor(idx: int, proxy: dict) -> None:
 def _clear_editor() -> None:
     st.session_state.pop("editing_proxy_idx", None)
     st.session_state.pop("editing_proxy_data", None)
+    st.session_state.pop("editing_proxy_key", None)

@@ -17,14 +17,14 @@
     button:hover { color: #1769ff; border-color: #c8ddf0; background: #edf6ff; }
     button:focus-visible { outline: 3px solid rgba(23, 105, 255, .22); outline-offset: 1px; }
     button:active, button.dragging { cursor: grabbing; transform: scale(.96); }
-    svg { width: 20px; height: 20px; }
+    svg { width: 20px; height: 20px; pointer-events: none; }
     circle { fill: currentColor; }
     body.drag-over button { color: #0d8e92; border-color: #8adbd4; background: #e8fbf8; }
     @media (prefers-reduced-motion: reduce) { button { transition: none; } }
   </style>
 </head>
 <body>
-  <button id="handle" type="button" draggable="true" aria-label="拖动节点排序，或使用 Alt 加上下方向键">
+  <button id="handle" type="button" disabled draggable="false" aria-label="正在加载节点顺序">
     <svg viewBox="0 0 20 20" aria-hidden="true">
       <circle cx="6" cy="5" r="1.5"/><circle cx="14" cy="5" r="1.5"/>
       <circle cx="6" cy="10" r="1.5"/><circle cx="14" cy="10" r="1.5"/>
@@ -33,7 +33,7 @@
   </button>
   <script>
     const handle = document.getElementById('handle');
-    let args = { index: 0, name: '' };
+    let args = null;
 
     function post(type, extra = {}) {
       window.parent.postMessage({ isStreamlitMessage: true, type, ...extra }, '*');
@@ -46,8 +46,11 @@
     }
 
     window.addEventListener('message', (event) => {
-      if (event.data?.type !== 'streamlit:render') return;
-      args = event.data.args || args;
+      if (event.source !== window.parent || event.data?.type !== 'streamlit:render') return;
+      if (!Number.isInteger(event.data.args?.index)) return;
+      args = event.data.args;
+      handle.disabled = false;
+      handle.draggable = true;
       handle.setAttribute('aria-label', `拖动 ${args.name || '节点'} 排序，或使用 Alt 加上下方向键`);
       setHeight();
     });
@@ -60,6 +63,7 @@
     });
     handle.addEventListener('dragend', () => handle.classList.remove('dragging'));
     document.body.addEventListener('dragover', (event) => {
+      if (!args) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       document.body.classList.add('drag-over');
@@ -69,6 +73,7 @@
     });
     document.body.addEventListener('drop', (event) => {
       event.preventDefault();
+      if (!args) return;
       document.body.classList.remove('drag-over');
       const raw = event.dataTransfer.getData('application/x-ccg-node-index') || event.dataTransfer.getData('text/plain');
       reorder(Number.parseInt(raw, 10), Number.parseInt(args.index, 10), 'drag');
