@@ -33,7 +33,6 @@
     counts: {},
     warnings: [],
     importMethod: "yaml",
-    nodeProtocol: "",
     nodeQuery: "",
     nodeForm: { open: false, index: null, protocol: "", raw: false },
     // 当前显示的步骤；非当前步骤的区块变化只标记待渲染，切换或空闲时再渲染。
@@ -213,6 +212,13 @@
   }
 
   function showToast(message, type) {
+    // 原生模态框位于顶层，保存错误等提示直接显示在弹窗底部。
+    if ($("nodeFormPanel").open) {
+      var notice = $("nodeFormNotice");
+      notice.textContent = message;
+      notice.classList.toggle("is-error", type === "error");
+      return;
+    }
     var wrap = $("toastWrap");
     if (!wrap) return;
     var item = document.createElement("div");
@@ -641,7 +647,6 @@
     renderImport();
     if (keys.proxies || schema.nodeFormSchema) {
       renderBlock("nodes");
-      renderBlock("pills");
       renderNodeForm(false);
     }
     if (keys.proxies || keys.global_config || server.dualSuggestions) renderBlock("vps");
@@ -843,6 +848,7 @@
   }
 
   function showAuthOverlay(session) {
+    if ($("nodeFormPanel").open) $("nodeFormPanel").close();
     state.loading = false;
     state.authenticated = false;
     writeAuthHint(false);
@@ -954,10 +960,7 @@
       window.clearTimeout(state.saveTimer);
       state.saveTimer = null;
     }
-    if (nodeSearchTimer !== null) {
-      window.clearTimeout(nodeSearchTimer);
-      nodeSearchTimer = null;
-    }
+    clearNodeSearch();
     setSubMenuOpen(false);
     state.config = emptyDraft();
     state.serverConfig = emptyDraft();
@@ -966,8 +969,7 @@
     state.warnings = [];
     state.allTargets = [];
     state.dualSuggestions = [];
-    state.nodeQuery = "";
-    state.nodeProtocol = "";
+    clearNodeDialog();
     state.nodeForm = { open: false, index: null, protocol: "", raw: false };
     state.ruleEditIndex = null;
     state.dirtyGeneration = 0;
@@ -996,9 +998,7 @@
     var dialerList = $("dialerNodeList");
     if (dialerList && dialerList.parentNode) dialerList.parentNode.removeChild(dialerList);
     if ($("importMessages")) { clearElement($("importMessages")); $("importMessages").hidden = true; }
-    if ($("nodeSearch")) $("nodeSearch").value = "";
     if ($("nodeRawEditor")) $("nodeRawEditor").value = "";
-    clearElement($("nodeSchemaFields"));
     renderValidation(null);
     setText("validationStatus", "尚未校验");
     setText("importSummary", "尚未导入节点");
@@ -1069,6 +1069,10 @@
     writeAuthHint(true);
     renderUserPanel(state.user);
     hideAuthOverlay();
+    if (sameUser && state.nodeForm.open) {
+      $("nodeFormNotice").textContent = "";
+      $("nodeFormPanel").showModal();
+    }
     if (sameUser && hasUnsavedChanges() && window.confirm("登录过期前有尚未保存的修改。\n\n确定：保留这些修改并保存到服务器。\n取消：放弃这些修改，重新加载服务器上的草稿。")) {
       state.saveError = null;
       updateDraftStatus();
@@ -2479,35 +2483,6 @@
     if (window.scrollX !== scrollX || window.scrollY !== scrollY) window.scrollTo(scrollX, scrollY);
   }
 
-  function protocolList() {
-    var protocols = Object.keys(state.nodeFormSchema || {});
-    if (protocols.length) return protocols;
-    var seen = new Set();
-    (Array.isArray(state.config.proxies) ? state.config.proxies : []).forEach(function (node) {
-      var type = String(node && node.type || "");
-      if (type) seen.add(type);
-    });
-    return Array.from(seen);
-  }
-
-  // 协议筛选按钮只负责渲染；点击统一由 initializeEvents 中 #protocolPills 的事件委托处理。
-  function renderProtocolPills() {
-    var container = $("protocolPills");
-    if (!container) return;
-    clearElement(container);
-    var fragment = document.createDocumentFragment();
-    var all = makeButton("全部", "pill" + (!state.nodeProtocol ? " active" : ""), null);
-    all.dataset.protocol = "";
-    fragment.appendChild(all);
-    protocolList().forEach(function (protocol) {
-      var pill = makeButton(protocol, "pill" + (state.nodeProtocol === protocol ? " active" : ""), null);
-      pill.dataset.protocol = protocol;
-      fragment.appendChild(pill);
-    });
-    container.appendChild(fragment);
-    blockRendered("pills");
-  }
-
   function nodeToFields(node) {
     // 新增节点（空对象）时不回填任何字段值，让 schema default 决定初始状态，
     // 避免显式 false 覆盖后端声明的默认开关（如 anytls 跳过证书验证、端口跳跃）。
@@ -2816,9 +2791,6 @@
   // rebuild 为 true 时按原节点重建字段；否则（如 renderAll 被保存回包触发）只同步定位与显示，
   // 不重建表单，避免用户正在输入的内容被覆盖。
   function renderNodeForm(rebuild) {
-    var panel = $("nodeFormPanel");
-    if (!panel) return;
-    panel.hidden = !state.nodeForm.open;
     if (!state.nodeForm.open) return;
     var adding = state.nodeForm.index === null;
     var current = adding ? -1 : syncNodeFormTarget();
@@ -2827,30 +2799,69 @@
       return;
     }
     var original = adding ? {} : (current >= 0 ? state.config.proxies[current] : (state.nodeForm.snapshot || {}));
-    var type = state.nodeForm.protocol || original.type || state.nodeProtocol;
-    setText("nodeFormTitle", adding ? "添加节点 · " + type : "编辑节点 · " + type);
+    var type = state.nodeForm.protocol;
+    setText("nodeFormTitle", adding ? "手动添加节点" : "编辑节点 · " + type);
+    var select = $("nodeProtocolSelect");
+    select.disabled = !adding;
+    var protocols = Object.keys(state.nodeFormSchema || {});
+    if (!protocols.includes(type)) protocols.push(type);
+    clearElement(select);
+    protocols.forEach(function (key) {
+      var label = { ss: "Shadowsocks (SS)", ssr: "ShadowsocksR (SSR)", vless: "VLESS", vmess: "VMess",
+        trojan: "Trojan", anytls: "AnyTLS", trusttunnel: "TrustTunnel", tuic: "TUIC", hysteria2: "Hysteria2" }[key];
+      select.add(new Option(label || key, key));
+    });
+    select.value = type;
+    var cached = state.nodeForm.inputs.get(type);
     var schemaRoot = $("nodeSchemaFields");
     if (schemaRoot) {
-      clearElement(schemaRoot);
+      var basic = $("nodeBasicFields");
+      var settings = $("nodeProtocolFields");
+      clearElement(basic);
+      clearElement(settings);
       var fields = (state.nodeFormSchema && state.nodeFormSchema[type]) || [];
-      var values = nodeToFields(original);
+      var values = cached ? cached.values : nodeToFields(original);
       if (!fields.length) {
         var empty = document.createElement("div");
         empty.className = "phase2-empty";
         empty.textContent = "服务端尚未提供该协议的字段表单，请改用原始 YAML 编辑。";
-        schemaRoot.appendChild(empty);
+        settings.appendChild(empty);
       } else {
         var visibility = { root: schemaRoot, keys: conditionKeysOf(fields) };
+        var basicKeys = ["node_name", "node_server", "node_port"];
+        var protocolFields = [];
+        var switches = [];
+        var extra = [];
         fields.forEach(function (field) {
-          addSchemaControl(schemaRoot, field, values, function () {}, visibility);
+          if (basicKeys.includes(field.key)) {
+            addSchemaControl(basic, field, values, function () {}, visibility);
+          } else if (field.key === "ss_mux" || field.key === "enable_smux" || field.key === "use_dialer_proxy" || extra.length) {
+            extra.push(field);
+          } else if (field.key === "node_udp" || field.key.endsWith("_tfo") || field.key.endsWith("_udp_over_tcp")) {
+            switches.push(field);
+          } else {
+            protocolFields.push(field);
+          }
         });
+        function section(title, list) {
+          if (!list.length) return;
+          appendText(settings, title, "node-field-title");
+          list.forEach(function (field) {
+            addSchemaControl(settings, field, values, function () {}, visibility);
+          });
+        }
+        if (type === "ss" && switches.length) protocolFields.push(switches.shift());
+        section("协议参数", protocolFields);
+        section("高级设置", switches.concat(extra));
         updateSchemaVisibility(schemaRoot);
         attachDialerSuggestions(schemaRoot);
         attachQuicAdvisor(schemaRoot);
       }
     }
     var raw = $("nodeRawEditor");
-    if (raw) raw.value = rawYaml(original);
+    if (raw) raw.value = cached ? cached.raw : (adding ? "type: " + type + "\n" : rawYaml(original));
+    $("nodeFormBody").scrollTop = 0;
+    $("nodeFormNotice").textContent = "";
     state.nodeForm.built = true;
     renderNodeFormMode();
   }
@@ -2943,12 +2954,38 @@
     input.setAttribute("list", "dialerNodeList");
   }
 
-  function openNodeForm(index, protocol) {
+  // 缓存仅在本次添加弹窗内有效，协议之间不共享密码或其他字段。
+  function switchNodeProtocol(type) {
+    var form = state.nodeForm;
+    if (!form.open || form.index !== null || form.saving || type === form.protocol) return;
+    var values = {};
+    $("nodeSchemaFields").querySelectorAll("[data-field-key]").forEach(function (control) {
+      values[control.dataset.fieldKey] = control.type === "checkbox" ? control.checked : control.value;
+    });
+    form.inputs.set(form.protocol, { values: values, raw: $("nodeRawEditor").value });
+    form.protocol = type;
+    renderNodeForm(true);
+  }
+
+  function clearNodeDialog() {
+    var panel = $("nodeFormPanel");
+    if (panel.open) panel.close();
+    clearElement($("nodeBasicFields"));
+    clearElement($("nodeProtocolFields"));
+    $("nodeRawEditor").value = "";
+    $("nodeFormNotice").textContent = "";
+    if (state.nodeForm.inputs) state.nodeForm.inputs.clear();
+    var list = $("dialerNodeList");
+    if (list) list.remove();
+  }
+
+  function openNodeForm(index) {
     var original = index === null ? {} : (state.config.proxies[index] || {});
     state.nodeForm = {
       open: true,
       index: index,
-      protocol: protocol || original.type || state.nodeProtocol || Object.keys(state.nodeFormSchema || {})[0] || "",
+      protocol: original.type || Object.keys(state.nodeFormSchema || {})[0] || "",
+      inputs: new Map(),
       raw: false,
       // 稳定定位依据：打开时的对象引用与内容快照（节点本身没有稳定 id）。
       ref: index === null ? null : state.config.proxies[index] || null,
@@ -2961,16 +2998,20 @@
     // 刷新卡片，锁定正在编辑节点的排序/删除按钮。
     renderNodes();
     var panel = $("nodeFormPanel");
-    if (panel) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    $("saveNodeBtn").disabled = false;
+    $("toggleRawNodeBtn").disabled = false;
+    panel.showModal();
+    if (index !== null) {
+      var first = $("nodeBasicFields").querySelector("input");
+      if (first) first.focus({ preventScroll: true });
+    }
   }
 
   function closeNodeForm() {
-    state.nodeForm.open = false;
-    state.nodeForm.raw = false;
-    state.nodeForm.built = false;
+    clearNodeDialog();
+    state.nodeForm = { open: false, index: null, protocol: "", raw: false };
     var note = $("nodeFormConflict");
     if (note) { note.hidden = true; note.textContent = ""; }
-    renderNodeForm();
     renderNodes();
   }
 
@@ -3121,6 +3162,10 @@
     var epoch = state.authEpoch;
     form.saving = true;
     if (saveButton) saveButton.disabled = true;
+    $("nodeFormNotice").classList.remove("is-error");
+    $("nodeProtocolSelect").disabled = true;
+    $("toggleRawNodeBtn").disabled = true;
+    $("nodeFormNotice").textContent = "正在保存…";
     try {
       if (form.raw) {
         var rawValue = ($("nodeRawEditor") && $("nodeRawEditor").value || "").trim();
@@ -3160,10 +3205,7 @@
         parsed = built.node;
       }
       // await 期间用户可能已取消或改开了别的节点表单：不再写入，避免改错节点。
-      if (state.nodeForm !== form || !form.open) {
-        showToast("节点表单已关闭，本次修改未写入草稿", "info");
-        return;
-      }
+      if (state.nodeForm !== form || !form.open) return;
       // await 期间 state.config 可能被保存回包整体替换、或列表被重排：重新定位原节点，
       // 无法定位时提示冲突，绝不追加重复节点或按旧索引覆盖其它节点。
       var currentIndex = adding ? -1 : syncNodeFormTarget();
@@ -3185,6 +3227,7 @@
           merged._origin_name = name;
         }
         state.config.proxies.push(merged);
+        clearNodeSearch();
       } else {
         state.config.proxies[currentIndex] = merged;
       }
@@ -3214,11 +3257,15 @@
       renderStats();
       showToast(adding ? "节点已加入草稿" : (relinked ? "节点草稿已更新，" + relinked + " 个节点的链式代理已同步改为新名称" : "节点草稿已更新"), "info");
     } catch (error) {
-      if (isStale(epoch)) return;
+      if (isStale(epoch) || state.nodeForm !== form || !form.open) return;
       displayApiError(error, "节点保存失败");
     } finally {
       form.saving = false;
-      if (saveButton) saveButton.disabled = false;
+      if (state.nodeForm === form) {
+        if (saveButton) saveButton.disabled = false;
+        $("nodeProtocolSelect").disabled = !adding;
+        $("toggleRawNodeBtn").disabled = false;
+      }
     }
   }
 
@@ -3232,6 +3279,12 @@
   var nodeGridStatus = null;
   // 节点筛选输入的去抖定时器（退出/换号时需清除，避免把上一用户的筛选词写回）。
   var nodeSearchTimer = null;
+  function clearNodeSearch() {
+    if (nodeSearchTimer !== null) window.clearTimeout(nodeSearchTimer);
+    nodeSearchTimer = null;
+    state.nodeQuery = "";
+    $("nodeSearch").value = "";
+  }
 
   function nodeCardInfo(proxy, index, single) {
     var node = proxy || {};
@@ -3318,6 +3371,7 @@
     var proxies = Array.isArray(state.config.proxies) ? state.config.proxies : [];
     var query = String(state.nodeQuery || "").trim().toLowerCase();
     var visible = 0;
+    var matches = query ? new Set() : null;
     // 表单编辑中的节点禁止排序、拖拽与删除；先按稳定依据重新定位它的当前索引。
     if (state.nodeForm.open && state.nodeForm.index !== null) syncNodeFormTarget();
     var editingIndex = editingNodeIndex();
@@ -3333,7 +3387,9 @@
       var grouped = Boolean(proxy && dualView.assigned[String(proxy.name)]);
       if (!grouped) singles += 1;
       var info = nodeCardInfo(proxy, index, dualView.enabled && !grouped);
-      var matched = !grouped && (!state.nodeProtocol || info.type === state.nodeProtocol) && (!query || info.haystack.indexOf(query) >= 0);
+      var hit = !query || info.haystack.includes(query);
+      if (query && hit) matches.add(info.name);
+      var matched = !grouped && hit;
       if (matched) visible += 1;
       var cacheable = proxy !== null && typeof proxy === "object";
       var card = cacheable ? nodeCards.get(proxy) : null;
@@ -3361,8 +3417,10 @@
       cards.push(card);
     });
     var statusText = "";
+    if (dualView.enabled) filterVpsCards(query, matches);
     if (!proxies.length) statusText = state.loading ? "正在加载节点…" : "暂无节点，请使用导入或手动添加";
-    else if (!visible && !singles) statusText = "所有节点都已加入 VPS 回落组";
+    else if (!visible && query && dualView.enabled && matches.size) statusText = "匹配的节点在上方回落组中";
+    else if (!visible && !singles && !query) statusText = "所有节点都已加入 VPS 回落组";
     else if (!visible) statusText = "没有匹配当前筛选条件的节点";
     var desired = cards.slice();
     if (statusText) {
@@ -3400,7 +3458,7 @@
     setText("nodeSummary", String(proxies.length) + " 个节点" +
       (dualView.enabled ? " · " + (dualView.groups.length - combinedCount) + " 个 VPS 组" : "") +
       (dualView.enabled && combinedCount ? " · " + combinedCount + " 个组合" : "") +
-      (query || state.nodeProtocol ? " · 当前显示 " + visible : ""));
+      (query ? " · 匹配 " + matches.size + " 个节点" : ""));
     renderSingleNodeDivider(singles);
     renderSortPanel();
     blockRendered("nodes");
@@ -3596,7 +3654,7 @@
     head.appendChild(split);
     card.appendChild(head);
     if (combined && !active) {
-      appendText(card, "至少添加两个有效 VPS 组才能生效，当前保留原组入口。", "vps-caption");
+      appendText(card, "至少添加两个 VPS 组，离线组也可加入。", "vps-caption");
     } else if (plan.parent[groupName]) {
       appendText(card, "所属组合 · " + plan.parent[groupName], "vps-caption");
     }
@@ -3621,13 +3679,44 @@
       freeNodes.forEach(function (name) {
         var option = document.createElement("option");
         option.value = name;
-        option.textContent = name;
+        // 只按结构和归属筛选，离线组照常可选，健康变化不能改写组合。
+        if (combined) {
+          option.dataset.vpsChoice = name;
+          updateVpsOption(option, plan.members[name]);
+        } else option.textContent = name;
         add.appendChild(option);
       });
       if (combined) head.insertBefore(add, split);
       else card.appendChild(add);
     }
     return card;
+  }
+
+  // 搜索只切换现有卡片的可见性。匹配成员时展示整张卡片，保留主备上下文。
+  function filterVpsCards(query, matches) {
+    var panel = $("vpsPanel");
+    if (!query) {
+      panel.querySelectorAll(".vps-card[hidden]").forEach(function (card) { card.hidden = false; });
+      return;
+    }
+    var found = new Set();
+    var children = new Set();
+    panel.querySelectorAll(".vps-combined").forEach(function (card) {
+      if (card.dataset.card.toLowerCase().includes(query)) {
+        card.querySelectorAll(".vps-member").forEach(function (row) { children.add(row.dataset.member); });
+      }
+    });
+    panel.querySelectorAll(".vps-leaf-panel .vps-card").forEach(function (card) {
+      var byName = children.has(card.dataset.card) || card.dataset.card.toLowerCase().includes(query);
+      var members = Array.from(card.querySelectorAll(".vps-member"), function (row) { return row.dataset.member; });
+      if (byName) members.forEach(function (name) { matches.add(name); });
+      card.hidden = !byName && !members.some(function (name) { return matches.has(name); });
+      if (!card.hidden) found.add(card.dataset.card);
+    });
+    panel.querySelectorAll(".vps-combined").forEach(function (card) {
+      card.hidden = !card.dataset.card.toLowerCase().includes(query) &&
+        !Array.from(card.querySelectorAll(".vps-member")).some(function (row) { return found.has(row.dataset.member); });
+    });
   }
 
   function renderVpsPanel() {
@@ -3653,11 +3742,11 @@
       comboHead.className = "vps-head";
       appendText(comboHead, "多 VPS 回落组", "vps-title");
       appendText(comboHead, plan.available.length < 2 && !view.groups.some(function (g) { return g.subgroups; })
-        ? "先在下方建立两个有效的 VPS 回落组，再组合多台 VPS。"
-        : "每台 VPS 的协议都不可用时切到下一台。组合和原组默认都显示，可在“客户端顺序”里删除入口。", "panel-hint");
+        ? "下方至少需要两个未组合的 VPS 组，每组至少两个节点。离线组也可加入。"
+        : "当前 VPS 的协议都不可用时切到下一台。离线组也可加入。", "panel-hint");
       var combine = vpsButton("＋ 新建组合", "combine");
       combine.disabled = plan.available.length < 2;
-      combine.title = combine.disabled ? "需要至少两个有效且未加入组合的 VPS 组" : "将多台 VPS 组合成一个回落入口";
+      combine.title = combine.disabled ? "需要两个未加入组合的 VPS 组，每组至少两个节点。离线也可加入" : "将多台 VPS 组合成一个回落入口";
       comboHead.appendChild(combine);
       comboPanel.appendChild(comboHead);
       root.appendChild(comboPanel);
@@ -3736,6 +3825,11 @@
       if (!view.groups.length) appendText(list, "还没有 VPS 组。点“新建 VPS 组”把同一台 VPS 的节点放在一起。", "vps-empty");
       panel.appendChild(list);
     }
+    if (state.nodeQuery) {
+      var query = state.nodeQuery.trim().toLowerCase();
+      var matching = nodeNames.filter(function (name) { return nodeCardInfo(nodes[name]).haystack.includes(query); });
+      filterVpsCards(query, new Set(matching));
+    }
     blockRendered("vps");
   }
 
@@ -3790,6 +3884,7 @@
   }
 
   function handleVpsAction(action, groupName, memberName) {
+    if (action === "create" || action === "combine" || action === "accept") clearNodeSearch();
     if (action === "accept") {
       var accepted = 0;
       editVpsGroups(function (groups, gc) {
@@ -3820,7 +3915,7 @@
       var empty = dualProtocolView().groups.find(function (group) { return group.subgroups && !group.subgroups.length; });
       if (empty) {
         var select = $("vpsPanel").querySelector('[data-vps-add="' + cssEscape(empty.name) + '"]');
-        if (select) select.focus();
+        if (select) { renderNodes(); select.focus(); }
         showToast("请先向“" + empty.name + "”添加 VPS 组", "info");
         return;
       }
@@ -3843,8 +3938,6 @@
       var index = (state.config.proxies || []).findIndex(function (node) { return node && String(node.name) === memberName; });
       if (index < 0) return staleVpsPanel();
       openNodeForm(index);
-      var form = $("nodeFormPanel");
-      if (form && form.scrollIntoView) form.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
     if (action === "split") {
@@ -4055,7 +4148,18 @@
     return dot;
   }
 
+  function updateVpsOption(option, members) {
+    var offline = state.health.enabled !== false && groupHealth(members) === "down";
+    var label = option.value + (offline ? "（离线）" : "");
+    if (option.textContent !== label) option.textContent = label;
+  }
+
   function applyHealthDots() {
+    var options = document.querySelectorAll("option[data-vps-choice]");
+    if (options.length) {
+      var plan = vpsPlan(dualProtocolView().groups, proxyByName());
+      options.forEach(function (option) { updateVpsOption(option, plan.members[option.value] || []); });
+    }
     var off = state.health.enabled === false;
     document.querySelectorAll("[data-health-node]").forEach(function (dot) {
       dot.hidden = off;
@@ -4437,6 +4541,10 @@
         return;
       }
       var item = sortItemByKey(row.dataset.sortKey);
+      if (state.nodeQuery) {
+        clearNodeSearch();
+        renderNodes();
+      }
       var target = item && highlightSortTarget(item, true);
       if (target && target.scrollIntoView) target.scrollIntoView({ behavior: "smooth", block: "center" });
       if (target) window.setTimeout(function () { target.classList.remove("sort-hl"); }, 1200);
@@ -4658,7 +4766,6 @@
       resetImportReplace();
       // 保存回包已刷新派生信息；这里只渲染节点相关区域（新卡片才播放入场动画）。
       renderBlock("nodes");
-      renderBlock("pills");
       renderStats();
       renderImport();
       setText("importSummary", summary);
@@ -5408,7 +5515,6 @@
           objectId(proxies),
           proxies.map(objectId).join(","),
           state.nodeQuery,
-          state.nodeProtocol,
           form.open ? String(form.index) + objectId(form.ref) : "-",
           state.loading,
           JSON.stringify(dualProtocolView().groups),
@@ -5434,11 +5540,6 @@
         ]);
       },
       render: function () { renderVpsPanel(); }
-    },
-    pills: {
-      step: 2,
-      signature: function () { return protocolList().join(",") + "|" + state.nodeProtocol; },
-      render: function () { renderProtocolPills(); }
     },
     rules: {
       step: 3,
@@ -5710,13 +5811,14 @@
       }, 120);
     });
     initNodeDragEvents();
-    $("protocolPills") && $("protocolPills").addEventListener("click", function (event) {
-      var pill = event.target.closest("[data-protocol]");
-      if (!pill) return;
-      state.nodeProtocol = pill.dataset.protocol;
-      renderProtocolPills();
-      renderNodes();
+    $("nodeProtocolSelect").addEventListener("change", function (event) {
+      switchNodeProtocol(event.target.value);
     });
+    $("nodeFormPanel").addEventListener("cancel", function (event) {
+      event.preventDefault();
+      closeNodeForm();
+    });
+    $("closeNodeBtn").addEventListener("click", closeNodeForm);
     bindVpsPanel();
     bindSortPanel();
     initHealthCheck();
@@ -5731,10 +5833,12 @@
       if (action === "delete") deleteNode(index);
     });
     $("addNodeBtn") && $("addNodeBtn").addEventListener("click", function () {
-      openNodeForm(null, state.nodeProtocol);
+      openNodeForm(null);
     });
     $("toggleRawNodeBtn") && $("toggleRawNodeBtn").addEventListener("click", function () {
       state.nodeForm.raw = !state.nodeForm.raw;
+      $("nodeFormNotice").textContent = "";
+      $("nodeFormBody").scrollTop = 0;
       // 只切换显示模式，不重建表单，两种模式下已输入的内容都保留。
       renderNodeFormMode();
     });

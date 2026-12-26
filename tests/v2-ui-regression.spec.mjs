@@ -320,7 +320,8 @@ test('V2 真实 FastAPI 工作台端到端流程、隔离持久化与响应式�
   await page.locator('#addNodeBtn').click();
   const nodeForm = page.locator('#nodeFormPanel');
   await expect(nodeForm).toBeVisible();
-  await expect(page.locator('#nodeFormTitle')).toHaveText(/添加节点 · ss/);
+  await expect(nodeForm).toHaveAccessibleName('手动添加节点');
+  await expect(nodeForm.getByLabel('协议类型')).toHaveValue('ss');
   await nodeForm.getByLabel('节点名称').fill('Manual-Node');
   await nodeForm.getByLabel('服务器地址').fill('manual.example.com');
   await nodeForm.getByLabel('端口').fill('9443');
@@ -353,7 +354,7 @@ test('V2 真实 FastAPI 工作台端到端流程、隔离持久化与响应式�
     await nodeForm.getByRole('button', { name: '保存节点草稿' }).click();
     const invalidImportResponse = await invalidImport;
     expect(invalidImportResponse.status(), await invalidImportResponse.text()).toBe(400);
-    await expect(page.locator('.toast').filter({ hasText: '端口' }).last()).toBeVisible({ timeout: 15_000 });
+    await expect(nodeForm.locator('#nodeFormNotice')).toContainText('端口');
     expect(await state(page, () => ({ raw: window.v2State.nodeForm.raw, value: document.querySelector('#nodeRawEditor')?.value || '' }))).toMatchObject({ raw: true });
     expect(await state(page, () => document.querySelector('#nodeRawEditor')?.value || '')).toContain(`port: ${invalidPort}`);
     expect(await state(page, () => window.v2State.config.proxies.find((node) => node.name === 'Manual-Edited').port)).toBe(9444);
@@ -900,8 +901,8 @@ test('V2 修补回归：新增节点默认值、smux/链式代理、MATCH 规则
 
   // --- 1. 新增 vmess 节点：TLS 默认勾选（schema default，不再被空回填覆盖） ---
   async function openManualForm(protocol) {
-    await page.locator(`#protocolPills [data-protocol="${protocol}"]`).click();
     await page.locator('#addNodeBtn').click();
+    await page.locator('#nodeProtocolSelect').selectOption(protocol);
     await expect(page.locator('#nodeFormPanel')).toBeVisible();
   }
   function fieldControl(key) {
@@ -1315,21 +1316,22 @@ test('V2 会话与可访问性回归：375px 视口、节点表单竞态、退�
   await cardFor('Race-B').getByRole('button', { name: '编辑' }).click();
   await expect(nodeForm).toBeVisible();
   // 编辑中的节点禁止排序、删除与拖拽。
-  await expect(cardFor('Race-B').getByRole('button', { name: '上移' })).toBeDisabled();
-  await expect(cardFor('Race-B').getByRole('button', { name: '下移' })).toBeDisabled();
-  await expect(cardFor('Race-B').getByRole('button', { name: '删除' })).toBeDisabled();
+  await expect(cardFor('Race-B').getByRole('button', { name: '上移', includeHidden: true })).toBeDisabled();
+  await expect(cardFor('Race-B').getByRole('button', { name: '下移', includeHidden: true })).toBeDisabled();
+  await expect(cardFor('Race-B').getByRole('button', { name: '删除', includeHidden: true })).toBeDisabled();
   expect(await cardFor('Race-B').getAttribute('draggable')).toBe('false');
 
   const serverInput = nodeForm.getByLabel('服务器地址');
   await serverInput.fill('race-b-edited.example.com');
   // 表单未保存时移动另一个节点：编辑节点索引改变，且自动保存回包触发 renderAll。
   const reorderSave = page.waitForResponse((item) => item.url() === `${baseURL}/api/config` && item.request().method() === 'PUT');
-  await cardFor('Race-C').getByRole('button', { name: '上移' }).click();
+  // 模态框使背景不可交互，模拟已经排队的重排事件，继续验证异步回包。
+  await cardFor('Race-C').getByRole('button', { name: '上移', includeHidden: true }).dispatchEvent('click');
   expect((await reorderSave).status()).toBe(200);
   await waitForSaved(page);
   // 回包不得重建表单，用户输入保留；锁定跟随节点到新位置。
   await expect(serverInput).toHaveValue('race-b-edited.example.com');
-  await expect(cardFor('Race-B').getByRole('button', { name: '删除' })).toBeDisabled();
+  await expect(cardFor('Race-B').getByRole('button', { name: '删除', includeHidden: true })).toBeDisabled();
   await nodeForm.getByRole('button', { name: '保存节点草稿' }).click();
   await expect(nodeForm).toBeHidden({ timeout: 15_000 });
   await waitForSaved(page);
@@ -2079,8 +2081,8 @@ test('V2 密码显示按钮与 BDP 计算器：切换明文不改值，BDP 输�
   await expect(loginPassword).toHaveValue('');
 
   await page.locator('#step-tab-2').click();
-  await page.locator('#protocolPills [data-protocol="hysteria2"]').click();
   await page.locator('#addNodeBtn').click();
+  await page.locator('#nodeProtocolSelect').selectOption('hysteria2');
   await expect(page.locator('#nodeFormPanel')).toBeVisible();
   const field = (key) => page.locator(`#nodeSchemaFields [data-field-key="${key}"]`);
 
@@ -2148,8 +2150,8 @@ test('V2 节点改名同步链式代理：上游改名后下游 dialer-proxy 跟
   const field = (key) => page.locator(`#nodeSchemaFields [data-field-key="${key}"]`);
   const card = (name) => page.locator('#nodeGrid .node-card').filter({ has: page.getByText(name, { exact: true }) });
   async function addTrojan(name, dialer) {
-    await page.locator('#protocolPills [data-protocol="trojan"]').click();
     await page.locator('#addNodeBtn').click();
+    await page.locator('#nodeProtocolSelect').selectOption('trojan');
     await expect(page.locator('#nodeFormPanel')).toBeVisible();
     await field('node_name').fill(name);
     await field('node_server').fill(`${name.toLowerCase()}.example.com`);
@@ -2590,8 +2592,8 @@ test('V2 VPS 回落组卡片：开关、合并建议、改名、主备、排序�
 test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分', async ({ page }) => {
   const tracker = trackPageFailures(page);
   await page.route('**/api/nodes/health', route => route.fulfill({ json: {
-    enabled: true, checked_at: 1, results: { 'ALI1-HY2': 'down', 'ALI1-TCP': 'down', 'ALI2-HY2': 'ok',
-      'ALI2-TCP': 'ok', 'ALI3-HY2': 'ok', 'ALI3-TCP': 'ok', 'Hw-HY2': 'ok', 'Hw-TCP': 'ok', Solo: 'ok' },
+    enabled: true, checked_at: 1, results: { 'ALI1-HY2': 'down', 'ALI1-TCP': 'down', 'ALI2-HY2': 'down',
+      'ALI2-TCP': 'down', 'ALI3-HY2': 'ok', 'ALI3-TCP': 'ok', 'Hw-HY2': 'ok', 'Hw-TCP': 'ok', Solo: 'ok' },
   } }));
   await page.goto(baseURL);
   await signInViaForm(page, adminUsername, adminPassword);
@@ -2621,11 +2623,22 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await panel.getByText('＋ 新建组合', { exact: true }).click();
   await name.fill('ALI');
   await name.press('Enter');
+  // 组内两个节点都离线，仍可选中、保存及发布。
+  await page.locator('#healthCheckBtn').click();
+  const offline = add.locator('option[value="ALI1"]');
+  await expect(offline).toHaveText('ALI1（离线）');
+  await expect(offline).toBeEnabled();
   await add.selectOption('ALI1');
   await expect(sort).toHaveText(['ALI1', 'ALI2', 'ALI3', 'Solo', 'Hw']);
-  await add.selectOption('ALI2');
-  await expect(sort).toHaveText(['ALI', 'ALI1', 'ALI2', 'ALI3', 'Solo', 'Hw']);
   await add.selectOption('ALI3');
+  await waitForSaved(page);
+  await page.reload();
+  await page.locator('#step-tab-2').click();
+  await expect(sort).toHaveText(['ALI', 'ALI1', 'ALI2', 'ALI3', 'Solo', 'Hw']);
+  await expect(add.locator('option[value="ALI2"]')).toHaveText('ALI2（离线）');
+  await add.selectOption({ label: 'ALI2（离线）' });
+  await expect(combo.locator('.vps-member-name')).toHaveText(['ALI1', 'ALI3', 'ALI2']);
+  await combo.getByText('上移').click();
   await waitForSaved(page);
   await expect(sort).toHaveText(['ALI', 'ALI1', 'ALI2', 'ALI3', 'Solo', 'Hw']);
   await expect(page.locator('#sortPanel .sort-tag')).toHaveText(['组合', 'VPS', 'VPS', 'VPS', '单', 'VPS']);
@@ -2648,7 +2661,14 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await expect(rows).toHaveText(['ALI1', 'ALI2', 'ALI3']);
   await expect(combo.locator('.vps-card-head .health-dot')).toHaveClass(/is-warn/);
   await page.setViewportSize({ width: 1640, height: 1000 });
-  await page.locator('.node-layout').screenshot({ path: test.info().outputPath('combined.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 1640, height: 1120 });
+  await page.locator('.node-workspace').screenshot({ path: test.info().outputPath('combined.png'), animations: 'disabled' });
+  await page.locator('#nodeSearch').fill('ali1.example.org');
+  await expect(panel.locator('.vps-leaf-panel .vps-card:visible')).toHaveCount(1);
+  await expect(panel.locator('[data-card="ALI1"]')).toBeVisible();
+  await expect(combo).toBeVisible();
+  await page.locator('#nodeSearch').fill('');
+  await expect(panel.locator('.vps-leaf-panel .vps-card:visible')).toHaveCount(4);
   const restore = page.locator('#sortPanel').getByRole('button', { name: '一键恢复' });
   const removeEntry = (entry) => page.getByRole('button', { name: '从客户端顺序删除 ' + entry, exact: true });
   await expect(restore).toBeDisabled();
@@ -2709,7 +2729,7 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await waitForSaved(page);
   await expect(rows).toHaveText(['ALI3', 'ALI-HK', 'ALI2']);
   await combo.getByLabel('把 ALI2 移出该 VPS 组').click();
-  await expect(add.locator('option')).toHaveText(['＋ 添加 VPS 组…', 'ALI2', 'Hw']);
+  await expect(add.locator('option')).toHaveText(['＋ 添加 VPS 组…', /^ALI2/, 'Hw']);
   await panel.locator('[data-card="ALI-HK"]').getByText('拆分').click();
   await waitForSaved(page);
   await expect(rows).toHaveText(['ALI3']);
@@ -2717,5 +2737,75 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await waitForSaved(page);
   await expect(combo).toHaveCount(0);
   await expect(panel.locator('.vps-card')).toHaveCount(3);
+  tracker.assertClean();
+});
+
+
+test('V2 节点弹窗：协议切换、独立输入、取消、焦点和窄屏保存', async ({ page }) => {
+  const tracker = trackPageFailures(page);
+  await page.goto(baseURL);
+  await signInViaForm(page, adminUsername, adminPassword);
+  await page.locator('#step-tab-2').click();
+  await expect(page.locator('#protocolPills, #step2 [data-protocol]')).toHaveCount(0);
+  const opener = page.getByRole('button', { name: '手动添加节点' });
+  const dialog = page.getByRole('dialog', { name: '手动添加节点' });
+  const protocol = dialog.getByLabel('协议类型');
+  const field = key => dialog.locator(`[data-field-key="${key}"]`);
+  const previous = await state(page, () => window.v2State.config.proxies.length);
+  await page.locator('#nodeSearch').fill('unrelated');
+  await opener.click();
+  await expect(dialog).toBeVisible();
+  await expect(protocol).toBeFocused();
+  expect(await dialog.evaluate(el => el.matches(':modal'))).toBe(true);
+  await expect(protocol.locator('option')).toHaveCount(9);
+  await field('node_name').fill('SS-临时');
+  await dialog.getByLabel('密码 *', { exact: true }).fill('sample-for-ui');
+  await protocol.selectOption('vless');
+  await expect(field('node_name')).toHaveValue('');
+  await expect(field('node_uuid')).toBeVisible();
+  await field('node_name').fill('VLESS-临时');
+  await protocol.selectOption('ss');
+  await expect(field('node_name')).toHaveValue('SS-临时');
+  await expect(dialog.getByLabel('密码 *', { exact: true })).toHaveValue('sample-for-ui');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await expect(page.locator('#nodeSchemaFields [data-field-key]')).toHaveCount(0);
+  expect(await state(page, () => window.v2State.config.proxies.length)).toBe(previous);
+  await opener.click();
+  await expect(field('node_name')).toHaveValue('');
+  await expect(dialog.getByLabel('密码 *', { exact: true })).toHaveValue('');
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.screenshot({ path: test.info().outputPath('add.png'), animations: 'disabled' });
+  for (const type of ['ssr', 'vless', 'vmess', 'anytls', 'trusttunnel', 'tuic', 'hysteria2', 'trojan']) {
+    await protocol.selectOption(type);
+    await expect(field('node_name')).toBeVisible();
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await dialog.getByLabel('关闭节点弹窗').click();
+  await expect(opener).toBeFocused();
+  await page.locator('#themeToggle').click();
+  await opener.click();
+  await protocol.selectOption('vless');
+  await page.screenshot({ path: test.info().outputPath('dark.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await page.locator('#themeToggle').click();
+  await page.setViewportSize({ width: 375, height: 740 });
+  await opener.click();
+  await protocol.selectOption('hysteria2');
+  await expect(field('enable_port_hopping')).toBeChecked();
+  await page.screenshot({ path: test.info().outputPath('narrow.png'), animations: 'disabled' });
+  expect(await dialog.locator('#nodeFormBody').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(dialog.getByText('保存节点草稿')).toBeInViewport();
+  await protocol.selectOption('trojan');
+  await field('node_name').fill('Modal-Test');
+  await field('node_server').fill('modal.example.org');
+  await dialog.getByLabel('密码 *', { exact: true }).fill('example');
+  await dialog.getByText('保存节点草稿').click();
+  await expect(dialog).toHaveCount(0);
+  await waitForSaved(page);
+  await expect(page.locator('#nodeSearch')).toHaveValue('');
+  await expect(page.locator('#nodeGrid .node-card:visible', { hasText: 'Modal-Test' })).toHaveCount(1);
+  expect(await state(page, () => window.v2State.config.proxies.find(p => p.name === 'Modal-Test')?.type)).toBe('trojan');
   tracker.assertClean();
 });
