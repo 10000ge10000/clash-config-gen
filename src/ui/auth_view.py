@@ -1,11 +1,27 @@
 import html
 import os
+from pathlib import Path
 from textwrap import dedent
 
 import streamlit as st
 
 from auth import get_bool_env
 from security import create_csrf_token
+
+
+def _mihomo_version() -> str:
+    """镜像由构建参数注入版本，本地预览读取仓库固定版本，避免升级后仍显示旧值。"""
+    configured = os.getenv("MIHOMO_VERSION", "").strip()
+    if configured:
+        return configured
+    dockerfile = Path(__file__).resolve().parents[2] / "Dockerfile"
+    try:
+        for line in dockerfile.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ARG MIHOMO_VERSION="):
+                return line.partition("=")[2].strip()
+    except OSError:
+        pass
+    return "版本未知"
 
 
 def render_auth_gate(brand_mark_svg: str, project_url: str, documentation_url: str) -> None:
@@ -16,7 +32,7 @@ def render_auth_gate(brand_mark_svg: str, project_url: str, documentation_url: s
     title = "创建新账号" if register_mode else "欢迎回来"
     subtitle = "建立你的专属配置空间" if register_mode else "登录以继续管理节点与订阅"
     csrf_token = html.escape(create_csrf_token("auth"), quote=True)
-    mihomo_version = html.escape(os.getenv("MIHOMO_VERSION", "v1.19.36"))
+    mihomo_version = html.escape(_mihomo_version())
 
     if register_mode and registration_enabled:
         form_html = dedent(

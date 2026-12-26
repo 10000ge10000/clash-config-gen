@@ -20,8 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-import yaml
-
+from config_builder import build_config, build_yaml, validate_config
 from importers import parse_proxy_yaml
 from node_builder import build_manual_node
 
@@ -176,15 +175,15 @@ def main() -> int:
         print(f"mihomo parser check failed while building fixtures: {exc}", file=sys.stderr)
         return 1
 
-    config = {
-        "mixed-port": 7890,
-        "proxies": nodes,
-        "proxy-groups": [{"name": "Fixture", "type": "select", "proxies": [node["name"] for node in nodes]}],
-        "rules": ["MATCH,Fixture"],
-    }
+    config = build_config(nodes, {"generation_profile": "minimal", "dual_protocol_fallback": True})
+    text = build_yaml(config)
+    errors, _ = validate_config(config, yaml_text=text)
+    if errors:
+        print(f"样例订阅结构校验失败：{errors}", file=sys.stderr)
+        return 1
     with tempfile.TemporaryDirectory(prefix="mihomo-parser-") as temp_dir:
         config_path = Path(temp_dir, "config.yaml")
-        config_path.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        config_path.write_text(text, encoding="utf-8")
         result = subprocess.run(
             [binary, "-t", "-d", temp_dir, "-f", str(config_path)],
             check=False,

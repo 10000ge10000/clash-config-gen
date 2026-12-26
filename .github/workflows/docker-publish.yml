@@ -80,43 +80,10 @@ jobs:
           done
           npm run test:ui
 
-      - name: Install mihomo for sample validation
-        shell: bash
+      - name: 用待发布镜像的内核离线校验各协议和双协议回落配置
         run: |
-          set -euo pipefail
-          version=$(sed -n 's/^ARG MIHOMO_VERSION=//p' Dockerfile)
-          sha256=$(sed -n 's/^ARG MIHOMO_SHA256_AMD64=//p' Dockerfile)
-          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$sha256" =~ ^[[:xdigit:]]{64}$ ]]
-          curl -fsSL "https://github.com/MetaCubeX/mihomo/releases/download/${version}/mihomo-linux-amd64-${version}.gz" -o /tmp/mihomo.gz
-          echo "${sha256}  /tmp/mihomo.gz" | sha256sum -c -
-          gunzip /tmp/mihomo.gz
-          chmod +x /tmp/mihomo
-          /tmp/mihomo -v
-
-      - name: Validate sample config with mihomo
-        shell: bash
-        run: |
-          set -euo pipefail
-          PYTHONPATH=src python - <<'PY'
-          from config_builder import build_config, build_yaml
-
-          config = build_config(
-              [
-                  {
-                      "name": "sample",
-                      "type": "ss",
-                      "server": "127.0.0.1",
-                      "port": 8388,
-                      "cipher": "aes-128-gcm",
-                      "password": "password",
-                  },
-              ],
-              {"generation_profile": "minimal"},
-          )
-          with open("/tmp/clash-config-gen-sample.yaml", "w", encoding="utf-8") as file:
-              file.write(build_yaml(config))
-          PY
-          /tmp/mihomo -t -f /tmp/clash-config-gen-sample.yaml
+          docker run --rm -i --network none --user 10001:10001 --entrypoint python \
+            clash-config-gen-ui-test - < tests/mihomo_parser_check.py
 
       - name: Normalize image name
         id: image

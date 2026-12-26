@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 const baseURL = process.env.UI_BASE_URL || 'http://127.0.0.1:18501';
 const apiBaseURL = process.env.UI_API_BASE_URL;
+const dockerfile = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
+const kernelVersion = dockerfile.match(/^ARG MIHOMO_VERSION=(v\d+\.\d+\.\d+)$/m)?.[1];
 
 // 重试超过 1 次说明 Streamlit 出现时序抖动；只记录告警不让测试失败，避免 toPass 掩盖真实回归。
 function warnIfRetried(label, attempts) {
@@ -32,6 +35,7 @@ async function openWorkspaceTab(page, name) {
 test('节点工作流和响应式契约保持可用', async ({ page }) => {
   test.setTimeout(360_000);
   const username = `ui-${Date.now()}`;
+  expect(kernelVersion, 'Dockerfile 必须固定正式版内核').toBeTruthy();
   await page.goto(`${baseURL}/?auth=register`);
   for (const text of [
     'Shadowsocks',
@@ -41,7 +45,7 @@ test('节点工作流和响应式契约保持可用', async ({ page }) => {
     'AnyTLS',
     'Hysteria2',
     'TUIC',
-    'Mihomo Meta v1.19.36',
+    `Mihomo Meta ${kernelVersion}`,
     'OpenClash',
     'Nikki',
     'Clash Verge Rev',

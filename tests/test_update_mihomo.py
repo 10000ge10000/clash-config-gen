@@ -1,6 +1,8 @@
 import importlib.util
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("update_mihomo", ROOT / ".github/scripts/update_mihomo.py")
@@ -9,6 +11,15 @@ _spec.loader.exec_module(update_mihomo)
 
 
 class UpdateMihomoTest(unittest.TestCase):
+    def test_login_version_uses_image_env_or_local_dockerfile(self):
+        from ui.auth_view import _mihomo_version
+
+        with patch.dict(os.environ, {"MIHOMO_VERSION": "v1.99.0"}):
+            self.assertEqual("v1.99.0", _mihomo_version())
+        with patch.dict(os.environ, {"MIHOMO_VERSION": ""}):
+            pinned = update_mihomo.read_args((ROOT / "Dockerfile").read_text(encoding="utf-8"))
+            self.assertEqual(pinned["MIHOMO_VERSION"], _mihomo_version())
+
     def test_should_upgrade_only_newer_stable_same_major(self):
         self.assertEqual(True, update_mihomo.should_upgrade("v1.19.33", "v1.19.34")[0])
         self.assertEqual(True, update_mihomo.should_upgrade("v1.19.33", "v1.20.0")[0])

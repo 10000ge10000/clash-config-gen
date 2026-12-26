@@ -39,6 +39,12 @@ jobs:
         if: steps.bump.outputs.changed == 'true'
         run: docker build -t clash-config-gen-mihomo-check .
 
+      - name: 新内核离线校验手动录入和分享链接样本
+        if: steps.bump.outputs.changed == 'true'
+        run: |
+          docker run --rm -i --network none --user 10001:10001 --entrypoint python \
+            clash-config-gen-mihomo-check - < tests/mihomo_parser_check.py
+
       - name: 用新内核校验样例订阅
         if: steps.bump.outputs.changed == 'true'
         run: |

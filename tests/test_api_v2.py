@@ -340,7 +340,7 @@ class APITest(unittest.TestCase):
             "selected_rule_type": "dustinwin规则",
         }
         response = self.client.put("/api/config", json=body, headers=self._headers())
-        self.assertIn(response.status_code, (413, 400))
+        self.assertEqual(413, response.status_code)
 
     # ---------- 导入 ----------
 
@@ -554,17 +554,11 @@ class APITest(unittest.TestCase):
         draft = self._put_draft().json()["config"]
         response = self.client.post("/api/publish", json=draft, headers=self._headers())
         data = response.json()
-        if response.status_code == 200:
-            self.assertTrue(data["ok"])
-            self.assertIn("subscription_url", data)
-            self.assertIn("publish_diff", data)
-            self.assertEqual(data["publish_diff"], data["diff"])
-        else:
-            # 校验失败时返回 409
-            self.assertEqual(409, response.status_code)
-            self.assertIn("error", data)
-            self.assertIn("details", data)
-            self.assertIn("publish_diff", data["details"])
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(data["ok"])
+        self.assertIn("subscription_url", data)
+        self.assertIn("publish_diff", data)
+        self.assertEqual(data["publish_diff"], data["diff"])
 
     def test_publish_failure_exposes_safe_publish_diff_summary(self):
         self._login()
@@ -588,8 +582,7 @@ class APITest(unittest.TestCase):
         self._login()
         draft = self._put_draft().json()["config"]
         publish_response = self.client.post("/api/publish", json=draft, headers=self._headers())
-        if publish_response.status_code != 200:
-            self.skipTest("发布失败，订阅链接验证跳过")
+        self.assertEqual(200, publish_response.status_code)
         token = storage.get_user_config(1)["token"]
         response = self.client.get(f"/sub/{token}")
         self.assertEqual(200, response.status_code)
@@ -621,7 +614,7 @@ class APITest(unittest.TestCase):
         self.assertEqual(200, self.client.get(f"/sub/{new_token}").status_code)
 
     def test_admin_token_reset_rechecks_target_inside_user_guard(self):
-        admin = storage.create_user("api-reset-admin", "admin-password", is_admin=True)
+        storage.create_user("api-reset-admin", "admin-password", is_admin=True)
         target = storage.create_user("api-reset-target", "password123")
         admin_login = self.client.post(
             "/sub/auth/login",
@@ -803,7 +796,7 @@ class APITest(unittest.TestCase):
             delete_client.close()
 
     def test_admin_toggle_serializes_with_upload_and_disabled_user_cannot_write(self):
-        admin = storage.create_user("api-toggle-upload-admin", "admin-password", is_admin=True)
+        storage.create_user("api-toggle-upload-admin", "admin-password", is_admin=True)
         target = storage.create_user("api-toggle-upload-target", "password123")
         admin_login = self.client.post(
             "/sub/auth/login",
@@ -1776,6 +1769,7 @@ class APITest(unittest.TestCase):
             self.assertEqual(500, failed.status_code)
 
             after_failure = storage.get_user_config(1)
+            self.assertTrue(before == after_failure, "保存失败后配置行不应有任何改动")
             self.assertEqual(
                 first_provider["path"],
                 after_failure["custom_rule_providers"]["stable"]["path"],
@@ -2248,7 +2242,7 @@ class APITest(unittest.TestCase):
             ruleset_dir.cleanup()
 
     def test_admin_delete_user_tombstones_namespace_and_preserves_other_users(self):
-        admin = storage.create_user("api-admin", "admin-password", is_admin=True)
+        storage.create_user("api-admin", "admin-password", is_admin=True)
         target = storage.create_user("delete-target", "password123")
         other = storage.create_user("delete-other", "password123")
         admin_login = self.client.post(
