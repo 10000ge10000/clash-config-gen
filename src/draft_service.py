@@ -436,7 +436,9 @@ def _validation_checks(errors: list[str], warnings: list[str], mihomo_result) ->
         for warning in warnings
     )
     status = getattr(mihomo_result, "status", "unknown")
-    if status != "skipped":
+    if status == "skipped" and not errors:
+        checks.append({"status": "warn", "label": "mihomo 内核校验已跳过", "detail": "当前部署关闭了内核校验，仅完成结构检查"})
+    elif status != "skipped":
         checks.append(
             {
                 "status": "ok" if bool(getattr(mihomo_result, "ok", False)) else "error",

@@ -1251,7 +1251,6 @@
     setText("ruleCount", ready ? state.config.custom_rules.filter(function (raw) { return !isMatchRule(raw); }).length : undefined, "—");
     setText("footerNodeCount", nodeCount, "—");
     setText("footerRuleCount", ready ? counts.rules : undefined, "—");
-    if (counts.mihomo) setText("runtimeMihomo", counts.mihomo);
   }
 
   function renderSubscription() {
@@ -4733,6 +4732,8 @@
     var yamlCode = $("yamlCode");
     var diff = $("publishDiff");
     if (!payload) {
+      setText("validationStatus", "尚未校验");
+      setText("runtimeMihomo", "mihomo 尚未校验");
       renderChecks([]);
       if (meta) clearElement(meta);
       if (warningBox) { clearElement(warningBox); warningBox.hidden = true; }
@@ -4779,7 +4780,7 @@
         yamlCode.appendChild(block);
         renderedYamlText = payload.yaml;
       }
-      setText("yamlMeta", String(payload.yaml.length) + " bytes");
+      setText("yamlMeta", String(new TextEncoder().encode(payload.yaml).byteLength) + " bytes");
     }
     if (diff) {
       var publishDiff = payload.publish_diff || payload.diff;
@@ -4794,7 +4795,13 @@
       diff.textContent = diffText;
       diff.classList.toggle("show", Boolean(diffText));
     }
-    setText("validationStatus", payload.ok ? "校验通过，可选择发布" : "校验未通过，请查看检查项", payload.ok ? "" : "—");
+    var kernelStatus = payload.mihomo && payload.mihomo.status;
+    var kernelLabels = {
+      passed: "校验通过", skipped: "已跳过校验", failed: "校验失败", missing: "内核缺失", timeout: "校验超时"
+    };
+    setText("runtimeMihomo", "mihomo " + (kernelLabels[kernelStatus] || "未完成校验"));
+    var okText = kernelStatus === "skipped" ? "结构检查通过，已跳过 mihomo 内核校验" : "校验通过，可选择发布";
+    setText("validationStatus", payload.ok ? okText : "校验未通过，请查看检查项");
     updatePublishButton();
   }
 
@@ -4810,17 +4817,21 @@
   function updatePublishButton() {
     var button = $("publishBtn");
     if (!button) return;
-    button.disabled = state.publishInFlight || !currentValidation();
+    button.disabled = state.publishInFlight || state.validateInFlight || !currentValidation();
     setText("publishGuard", currentValidation() ? "当前草稿与最近一次校验一致。" : "发布需要先校验当前未修改草稿。");
   }
 
   async function validateDraft() {
-    if (state.validateInFlight) return;
+    if (state.validateInFlight || state.publishInFlight) return;
     if (state.draftCorrupted && !state.draftCorruptionAcknowledged) {
       showToast("校验会保存草稿。请先备份或恢复数据库，再编辑并确认是否覆盖。", "error");
       return;
     }
     state.validateInFlight = true;
+    state.validation = null;
+    state.validatedGeneration = -1;
+    state.validatedSignature = "";
+    renderValidation(null);
     var epoch = state.authEpoch;
     var button = $("validateBtn");
     if (button) { button.disabled = true; button.classList.add("loading"); }
@@ -4899,7 +4910,13 @@
     } catch (error) {
       if (isStale(epoch)) return;
       var details = error && error.details;
-      if (details && details.validation) renderValidation(details.validation);
+      if (details && details.validation) {
+        state.validation = null;
+        state.validatedGeneration = -1;
+        state.validatedSignature = "";
+        renderValidation(null);
+        renderValidation(details.validation);
+      }
       else if (details && details.checks) renderChecks(details.checks);
       displayApiError(error, "发布失败");
     } finally {

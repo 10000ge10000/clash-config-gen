@@ -4010,6 +4010,7 @@ with tab4:
             check_errors, check_warnings = validate_subscription_config(
                 draft_config,
                 allow_no_match=is_no_base_rule_type(selected_rule),
+                yaml_text=draft_yaml,
             )
             if check_errors:
                 st.session_state.pop("checked_draft_signature", None)
@@ -4033,7 +4034,11 @@ with tab4:
                     st.session_state.checked_draft_validation_status = mihomo_result.status
                     st.session_state.checked_draft_validation_message = mihomo_result.message
                     _persist_current_draft_unlocked(mihomo_result.status, mihomo_result.message)
-                    st.session_state.draft_check_notice = "草稿已通过结构检查和 mihomo 内核校验，可以发布。"
+                    st.session_state.draft_check_notice = (
+                        "草稿已通过结构检查，当前部署已跳过 mihomo 内核校验。"
+                        if mihomo_result.status == "skipped"
+                        else "草稿已通过结构检查和 mihomo 内核校验，可以发布。"
+                    )
                     st.rerun()
 
     if publish_clicked:

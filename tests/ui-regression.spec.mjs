@@ -175,7 +175,11 @@ test('节点工作流和响应式契约保持可用', async ({ page }) => {
 
   await openWorkspaceTab(page, '生成与检查');
   await page.getByRole('button', { name: '检查草稿' }).click();
-  await expect(page.getByText('草稿已通过结构检查和 mihomo 内核校验，可以发布。')).toBeVisible({ timeout: 45_000 });
+  const validationDisabled = /^(0|false|no|off)$/i.test(process.env.MIHOMO_VALIDATE_ENABLED || '');
+  const expectedNotice = validationDisabled
+    ? '草稿已通过结构检查，当前部署已跳过 mihomo 内核校验。'
+    : '草稿已通过结构检查和 mihomo 内核校验，可以发布。';
+  await expect(page.getByText(expectedNotice)).toBeVisible({ timeout: 45_000 });
   await expect(page.getByRole('tabpanel', { name: '生成与检查' }).getByText('发布差异')).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });

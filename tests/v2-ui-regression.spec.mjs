@@ -476,7 +476,9 @@ test('V2 真实 FastAPI 工作台端到端流程、隔离持久化与响应式�
 
   await page.locator('#step-tab-4').click();
   await page.locator('#validateBtn').click();
-  await expect(page.locator('#validationStatus')).toHaveText('校验通过，可选择发布', { timeout: 30_000 });
+  await expect(page.locator('#validationStatus')).toHaveText('结构检查通过，已跳过 mihomo 内核校验', { timeout: 30_000 });
+  await expect(page.locator('#runtimeMihomo')).toHaveText('mihomo 已跳过校验');
+  await expect(page.locator('#checkResults')).toContainText('仅完成结构检查');
   await expect(page.locator('#checkResults')).toBeVisible();
   await expect(page.locator('#checkResults')).toHaveClass(/show/);
   const validationChecks = await state(page, () => window.v2State.validation && window.v2State.validation.checks);
@@ -493,6 +495,7 @@ test('V2 真实 FastAPI 工作台端到端流程、隔离持久化与响应式�
   const downloadedPath = await download.path();
   expect(downloadedPath).toBeTruthy();
   const downloadedYaml = await readFile(downloadedPath, 'utf8');
+  await expect(page.locator('#yamlMeta')).toHaveText(`${Buffer.byteLength(downloadedYaml, 'utf8')} bytes`);
   expect(downloadedYaml.trim().length).toBeGreaterThan(0);
   expect(downloadedYaml).toContain('proxies:');
 
@@ -551,8 +554,10 @@ test('V2 真实 FastAPI 工作台端到端流程、隔离持久化与响应式�
   await expect(page.locator('#rulesetMessage')).toContainText('发布后清理旧版本');
   await access(uploadedPhysicalPath);
   await page.locator('#step-tab-4').click();
+  await expect(page.locator('#validationStatus')).toHaveText('尚未校验');
+  await expect(page.locator('#runtimeMihomo')).toHaveText('mihomo 尚未校验');
   await page.locator('#validateBtn').click();
-  await expect(page.locator('#validationStatus')).toHaveText('校验通过，可选择发布', { timeout: 30_000 });
+  await expect(page.locator('#validationStatus')).toHaveText('结构检查通过，已跳过 mihomo 内核校验', { timeout: 30_000 });
   await page.locator('#publishBtn').click();
   await expect(page.locator('#subscriptionCardStatus')).toHaveText('● 已发布', { timeout: 30_000 });
   await expect.poll(async () => {
