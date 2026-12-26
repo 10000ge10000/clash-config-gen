@@ -213,13 +213,80 @@ class FetchDeadlineTests(unittest.TestCase):
 
 
 class RulesetUpdaterTests(unittest.TestCase):
+    def test_invalid_content_or_failed_parse_preserves_previous_version(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ruleset_updater, "RULESET_CACHE_DIR", Path(tmp)):
+            for name, content in (
+                ("ai.mrs", b"<html>service unavailable</html>"),
+                ("ai.mrs", b"\x28\xb5\x2f\xfdtruncated"),
+                ("applications.list", b"<html>error, status 200</html>"),
+                ("applications.list", b"# nothing here\n"),
+                ("applications.list", b""),
+            ):
+                target = Path(tmp, name)
+                target.write_bytes(b"previous")
+                with self.subTest(name=name, length=len(content)), \
+                        mock.patch.dict(os.environ, {"MIHOMO_VALIDATE_ENABLED": "true"}), \
+                        mock.patch.object(ruleset_updater.shutil, "which", return_value="/test/mihomo"), \
+                        mock.patch.object(ruleset_updater.subprocess, "run", return_value=mock.Mock(returncode=2)), \
+                        mock.patch.object(ruleset_updater.requests, "get", return_value=mock.Mock(content=content)), \
+                        self.assertLogs("ruleset_updater", level="WARNING"):
+                    stats = ruleset_updater.update_dustinwin_rulesets(only_files={name})
+                    self.assertEqual([name], stats["failed_files"])
+                    self.assertEqual(b"previous", target.read_bytes())
+                    self.assertEqual([], list(Path(tmp).glob("*.tmp")))
+
+    def test_meta_provider_uses_same_github_file_on_raw_failure(self):
+        from pathlib import Path
+
+        content = b"\x28\xb5\x2f\xfdtest"
+        error = ruleset_updater.requests.HTTPError("503")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ruleset_updater, "RULESET_CACHE_DIR", Path(tmp)), \
+                mock.patch.dict(os.environ, {"MIHOMO_VALIDATE_ENABLED": "false"}), \
+                mock.patch.object(ruleset_updater.requests, "get", side_effect=[error, mock.Mock(content=content)]) as get:
+            stats = ruleset_updater.update_dustinwin_rulesets(only_files={"scholar.mrs"})
+            self.assertEqual(1, stats["updated"])
+            self.assertEqual(content, Path(tmp, "scholar.mrs").read_bytes())
+            self.assertEqual(get.call_count, 2)
+            self.assertEqual(
+                "https://api.github.com/repos/MetaCubeX/meta-rules-dat/contents/geo/geosite/category-scholar-%21cn.mrs?ref=meta",
+                get.call_args.args[0],
+            )
+            self.assertEqual({"Accept": "application/vnd.github.raw+json"}, get.call_args.kwargs["headers"])
+
+    def test_retry_only_missing_files_and_keep_next_full_refresh(self):
+        now = [100.0]
+        delays = []
+
+        def sleep(delay):
+            delays.append(delay)
+            now[0] += delay
+            if len(delays) == 4:
+                raise KeyboardInterrupt
+
+        full = {"updated": 40, "failed": 0, "failed_files": []}
+        partial = {"updated": 39, "failed": 1, "failed_files": ["ai.mrs"]}
+        with mock.patch.object(ruleset_updater, "update_dustinwin_rulesets", side_effect=[partial, partial, full, full]) as update, \
+                mock.patch.object(ruleset_updater, "get_ruleset_update_interval", return_value=7200), \
+                mock.patch.object(ruleset_updater.time, "sleep", side_effect=sleep), \
+                mock.patch.object(ruleset_updater.time, "monotonic", side_effect=lambda: now[0]):
+            with self.assertRaises(KeyboardInterrupt):
+                ruleset_updater._background_loop()
+        self.assertEqual([60, 300, 6840, 7200], delays)
+        self.assertEqual([mock.call(), mock.call(only_files={"ai.mrs"}), mock.call(only_files={"ai.mrs"}), mock.call()],
+                         update.call_args_list)
+
     def test_unique_temp_and_loop_survives_exception(self):
         with tempfile.TemporaryDirectory() as tmp:
             from pathlib import Path
-            response = mock.Mock(content=b"payload")
-            response.raise_for_status = lambda: None
+            def fixture(url, **_kwargs):
+                data = b"\x28\xb5\x2f\xfdpayload" if url.endswith(".mrs") else b"PROCESS-NAME,app"
+                return mock.Mock(content=data)
+
             with mock.patch.object(ruleset_updater, "RULESET_CACHE_DIR", Path(tmp)), \
-                    mock.patch.object(ruleset_updater.requests, "get", return_value=response) as fake_get:
+                    mock.patch.dict(os.environ, {"MIHOMO_VALIDATE_ENABLED": "false"}), \
+                    mock.patch.object(ruleset_updater.requests, "get", side_effect=fixture) as fake_get:
                 stats = ruleset_updater.update_dustinwin_rulesets()
             self.assertEqual(0, stats["failed"])
             # 随代码发布的 game-download.yaml 不从网络下载，也不写进缓存目录。

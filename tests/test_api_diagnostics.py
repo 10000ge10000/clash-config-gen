@@ -13,8 +13,10 @@ class ApiDiagnosticsTest(unittest.TestCase):
     def test_ruleset_cache_default_path_is_under_app_ruleset(self):
         import ruleset_updater
 
-        actual = PurePosixPath(str(ruleset_updater.RULESET_CACHE_DIR).replace("\\", "/"))
+        actual = PurePosixPath(str(ruleset_updater.DEFAULT_RULESET_CACHE_DIR).replace("\\", "/"))
         self.assertEqual(PurePosixPath("/app/ruleset/dustinwin"), actual)
+        configured = os.getenv("RULESET_CACHE_DIR") or ruleset_updater.DEFAULT_RULESET_CACHE_DIR
+        self.assertEqual(Path(configured), ruleset_updater.RULESET_CACHE_DIR)
 
     def test_dustinwin_ruleset_endpoint_returns_cached_file(self):
         try:

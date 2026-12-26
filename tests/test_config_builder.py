@@ -76,7 +76,9 @@ class RuleCatalogTest(unittest.TestCase):
 class ValidateConfigTest(unittest.TestCase):
     def setUp(self):
         # 未设置 PUBLIC_BASE_URL 时规则集回退上游直链；缓存链接相关断言需显式给出公网地址。
-        patcher = mock.patch.dict(os.environ, {"PUBLIC_BASE_URL": "https://sub.example.test"})
+        patcher = mock.patch.dict(os.environ, {
+            "PUBLIC_BASE_URL": "https://sub.example.test", "RULESET_CACHE_ENABLED": "true",
+        })
         patcher.start()
         self.addCleanup(patcher.stop)
 
