@@ -117,6 +117,7 @@ def init_db() -> None:
                 custom_rule_providers_json TEXT NOT NULL DEFAULT '{}',
                 import_sources_json TEXT NOT NULL DEFAULT '[]',
                 selected_rule_type TEXT NOT NULL DEFAULT 'dustinwin规则',
+                published_rule_type TEXT NOT NULL DEFAULT '',
                 final_yaml TEXT NOT NULL DEFAULT '',
                 validation_status TEXT NOT NULL DEFAULT 'unknown',
                 validation_message TEXT NOT NULL DEFAULT '',
@@ -164,6 +165,8 @@ def init_db() -> None:
             ON auth_audit_log(event_type, username, client_ip, success, created_at);
             """
         )
+        # 两个服务可能同时启动，检查列、补列和回填必须在同一写事务中完成。
+        conn.execute("BEGIN IMMEDIATE")
         _ensure_subscription_config_columns(conn)
         _migrate_default_rule_type(conn)
         _migrate_mihomo_proxy_fields(conn)
@@ -511,19 +514,33 @@ def get_user_config(user_id: int) -> dict[str, Any]:
 
 
 def get_config_by_token(token: str) -> dict[str, Any] | None:
+    """订阅只读已发布快照，不解析可能比订阅大得多的草稿 JSON。"""
     with _db() as conn:
         row = conn.execute(
             """
-            SELECT c.*, u.username, u.is_enabled
+            SELECT c.user_id, c.token, c.published_rule_type, c.final_yaml,
+                   c.validation_status, c.validation_message, c.validated_at,
+                   c.published_at, COALESCE(NULLIF(c.published_at, ''), c.updated_at) AS updated_at,
+                   u.username
             FROM subscription_configs c
             JOIN users u ON u.id = c.user_id
-            WHERE c.token = ?
+            WHERE c.token = ? AND u.is_enabled = 1
             """,
             (token,),
         ).fetchone()
-    if not row or not int(row["is_enabled"]):
-        return None
-    return {**_decode_config_row(row), "username": row["username"]}
+    return dict(row) if row else None
+
+
+def user_has_subscription_token(user_id: int, token: str) -> bool:
+    """下载单个私有规则集只需确认归属和启用状态，无需读取订阅正文。"""
+    if not 0 < user_id <= 2**63 - 1:
+        return False
+    with _db() as conn:
+        return conn.execute(
+            """SELECT 1 FROM subscription_configs c JOIN users u ON u.id = c.user_id
+               WHERE c.token = ? AND c.user_id = ? AND u.is_enabled = 1""",
+            (token, user_id),
+        ).fetchone() is not None
 
 
 def save_user_config(
@@ -552,6 +569,7 @@ def save_user_config(
                 custom_rule_providers_json = ?,
                 import_sources_json = ?,
                 selected_rule_type = ?,
+                published_rule_type = ?,
                 final_yaml = ?,
                 validation_status = ?,
                 validation_message = ?,
@@ -569,6 +587,7 @@ def save_user_config(
                 json.dumps(custom_rules, ensure_ascii=False),
                 json.dumps(custom_rule_providers, ensure_ascii=False),
                 json.dumps(import_sources or [], ensure_ascii=False),
+                selected_rule_type,
                 selected_rule_type,
                 final_yaml,
                 validation_status,
@@ -628,6 +647,7 @@ def save_user_config_atomic(
                 custom_rule_providers_json = ?,
                 import_sources_json = ?,
                 selected_rule_type = ?,
+                published_rule_type = ?,
                 final_yaml = ?,
                 validation_status = ?,
                 validation_message = ?,
@@ -645,6 +665,7 @@ def save_user_config_atomic(
                 json.dumps(custom_rules, ensure_ascii=False),
                 json.dumps(custom_rule_providers, ensure_ascii=False),
                 json.dumps(import_sources, ensure_ascii=False),
+                selected_rule_type,
                 selected_rule_type,
                 final_yaml,
                 validation_status,
@@ -725,9 +746,36 @@ def _ensure_subscription_config_columns(conn: sqlite3.Connection) -> None:
         "draft_validation_message": "TEXT NOT NULL DEFAULT ''",
         "draft_validated_at": "TEXT NOT NULL DEFAULT ''",
         "published_at": "TEXT NOT NULL DEFAULT ''",
+        "published_rule_type": "TEXT NOT NULL DEFAULT ''",
     }.items():
         if column not in existing_columns:
             conn.execute(f"ALTER TABLE subscription_configs ADD COLUMN {column} {definition}")
+    if "published_rule_type" not in existing_columns:
+        _backfill_published_rule_type(conn)
+
+
+def _backfill_published_rule_type(conn: sqlite3.Connection) -> None:
+    """旧库只有草稿规则源。对已发布且没有兜底的自定义订阅，按原文恢复无基础规则模式。"""
+    conn.execute(
+        "UPDATE subscription_configs SET published_rule_type = selected_rule_type WHERE final_yaml <> ''"
+    )
+    # 内置规则一定会生成 MATCH。只对旧版成功发布、可能已切换草稿的记录再检查 YAML，
+    # 避免因用户换了草稿模式而让原来合法的订阅在升级后继续返回 409。
+    rows = conn.execute(
+        """SELECT id, final_yaml FROM subscription_configs
+           WHERE published_at <> '' AND validation_status IN ('passed', 'skipped')
+             AND final_yaml <> ''"""
+    )
+    for row in rows:
+        try:
+            config = yaml.safe_load(row["final_yaml"])
+        except (yaml.YAMLError, ValueError, RecursionError):
+            continue
+        if not isinstance(config, dict) or not isinstance(config.get("rules"), list):
+            continue
+        if any(str(rule).partition(",")[0].strip().upper() == "MATCH" for rule in config["rules"]):
+            continue
+        conn.execute("UPDATE subscription_configs SET published_rule_type = 'none' WHERE id = ?", (row["id"],))
 
 
 def _migrate_default_rule_type(conn: sqlite3.Connection) -> None:
@@ -896,6 +944,7 @@ def _decode_config_row(row: sqlite3.Row) -> dict[str, Any]:
         "custom_rule_providers": load_json("custom_rule_providers_json", {}),
         "import_sources": load_json("import_sources_json", []),
         "selected_rule_type": row["selected_rule_type"],
+        "published_rule_type": row["published_rule_type"],
         "final_yaml": row["final_yaml"] or "",
         "validation_status": row["validation_status"] if "validation_status" in row.keys() else "unknown",
         "validation_message": row["validation_message"] if "validation_message" in row.keys() else "",

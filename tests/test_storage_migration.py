@@ -3,6 +3,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -11,6 +12,31 @@ from config_builder import build_yaml
 
 
 class StorageMigrationTest(unittest.TestCase):
+    def test_legacy_publication_is_migrated_once_and_v1_publish_updates_rule_type(self):
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {"APP_DB_PATH": os.path.join(tmpdir, "app.db")}):
+            storage.init_db()
+            user_id = storage.create_user("legacy-user", "test-only-1234")["id"]
+            proxy = {"name": "node", "type": "trojan", "server": "example.test", "port": 443, "password": "fixture"}
+            raw = build_yaml({
+                "proxies": [proxy],
+                "proxy-groups": [{"name": "Proxy", "type": "select", "proxies": ["node"]}],
+                "rules": ["DOMAIN-KEYWORD,match,Proxy"],
+            })
+            storage.save_user_config(user_id, [proxy], {}, [], {}, "none", raw, validation_status="passed")
+            storage.save_user_draft(user_id, [], {}, [], {}, "dustinwin规则")
+            with storage._db() as conn:
+                # 模拟旧版只存一份规则来源，草稿已经覆盖了发布时的来源。
+                conn.execute("ALTER TABLE subscription_configs DROP COLUMN published_rule_type")
+            for _ in range(2):
+                storage.init_db()
+                saved = storage.get_user_config(user_id)
+                self.assertEqual("none", saved["published_rule_type"])
+                self.assertEqual("dustinwin规则", saved["selected_rule_type"])
+                self.assertEqual(raw, saved["final_yaml"])
+            storage.save_user_config(user_id, [], {}, [], {}, "dustinwin规则", "rules: [\"MATCH,Proxy\"]")
+            storage.save_user_draft(user_id, [], {}, [], {}, "none")
+            self.assertEqual("dustinwin规则", storage.get_user_config(user_id)["published_rule_type"])
+
     def test_draft_storage_keeps_published_yaml_and_import_sources_separate(self):
         """保存草稿不能提前覆盖线上订阅，来源标签需要随草稿持久化。"""
         with tempfile.TemporaryDirectory() as tmpdir:

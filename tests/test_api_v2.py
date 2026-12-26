@@ -1085,6 +1085,38 @@ class APITest(unittest.TestCase):
         self.assertEqual(["DOMAIN-SUFFIX,custom.example,Proxy"], loaded["rules"])
         self.assertFalse(any(token in payload["yaml"] for token in ("google.com", "youtube.com", "GEOIP", "MATCH,")))
 
+    def test_saving_or_validating_different_rule_source_keeps_published_subscription(self):
+        self._login()
+        draft = self._put_draft().json()["config"]
+        draft.update(selected_rule_type="none", custom_rules=["DOMAIN,example.test,Proxy"])
+        published = self.client.post("/api/publish", json=draft, headers=self._headers())
+        self.assertEqual(200, published.status_code)
+        url = published.json()["subscription_url"]
+        original = self.client.get(url)
+        self.assertEqual(200, original.status_code)
+        self.assertNotIn("MATCH,", original.text)
+
+        draft["selected_rule_type"] = "dustinwin规则"
+        for method, path in (("PUT", "/api/config"), ("POST", "/api/validate")):
+            with self.subTest(path=path):
+                response = self.client.request(method, path, json=draft, headers=self._headers())
+                self.assertEqual(200, response.status_code)
+                self.assertEqual(200, self.client.get(url).status_code)
+                storage.init_db()
+                with api._SUBSCRIPTION_CACHE_GUARD:
+                    api._SUBSCRIPTION_CACHE.clear()
+                for suffix in ("", "/config.yaml"):
+                    head = self.client.head(url + suffix)
+                    self.assertEqual(200, head.status_code)
+                    self.assertEqual(b"", head.content)
+                    self.assertEqual(len(original.content), int(head.headers["content-length"]))
+                    self.assertEqual(original.content, self.client.get(url + suffix).content)
+                self.assertEqual("dustinwin规则", self.client.get("/api/config").json()["config"]["selected_rule_type"])
+
+        self.assertEqual(200, self.client.post("/api/publish", json=draft, headers=self._headers()).status_code)
+        self.assertIn("MATCH,Others", self.client.get(url).text)
+        self.assertEqual("dustinwin规则", storage.get_user_config(1)["published_rule_type"])
+
     def test_pending_upload_survives_publish_cleanup_until_draft_reference(self):
         self._login()
         ruleset_dir = tempfile.TemporaryDirectory()

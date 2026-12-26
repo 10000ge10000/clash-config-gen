@@ -7,6 +7,7 @@ import copy
 import difflib
 import hashlib
 import json
+from collections import Counter
 
 import yaml
 from fastapi import HTTPException
@@ -391,6 +392,11 @@ def _proxy_names_from_yaml(yaml_text: str) -> list[str]:
 
 
 def _yaml_diff(draft_yaml: str, published_yaml: str) -> dict:
+    if draft_yaml == (published_yaml or ""):
+        return {
+            "has_changes": False, "published": bool(draft_yaml.strip()),
+            "unified": "", "lines": 0, "added_proxies": [], "removed_proxies": [],
+        }
     draft_lines = draft_yaml.splitlines()
     published_lines = (published_yaml or "").splitlines()
     unified = "\n".join(
@@ -445,7 +451,7 @@ def _run_validation(draft: dict, published_yaml: str = "", normalization_meta: d
     warnings = list(meta.get("warnings") or [])
     errors = list(meta.get("errors") or [])
     node_names = [str(proxy.get("name") or "") for proxy in draft.get("proxies") or []]
-    duplicates = sorted({name for name in node_names if name and node_names.count(name) > 1})
+    duplicates = sorted(name for name, count in Counter(node_names).items() if name and count > 1)
     errors.extend(f"节点名称重复：{name}" for name in duplicates)
     group_errors, group_warnings = _dual_protocol_group_errors(draft)
     errors.extend(group_errors)
@@ -464,6 +470,7 @@ def _run_validation(draft: dict, published_yaml: str = "", normalization_meta: d
         config_errors, config_warnings = validate_config(
             built_config,
             allow_no_match=is_no_base_rule_type(draft.get("selected_rule_type")),
+            yaml_text=draft_yaml,
         )
         errors.extend(config_errors)
         warnings.extend(config_warnings)

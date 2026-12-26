@@ -37,7 +37,7 @@ from config_builder import (
     build_subscription_headers,
     builtin_ruleset_names,
     build_yaml,
-    validate_config,
+    validate_config_structure,
 )
 from config_defaults import (
     FULL_CLIENT_DNS_PRESET,
@@ -116,6 +116,7 @@ from storage import (
     revoke_auth_session,
     save_user_config_atomic,
     save_user_draft,
+    user_has_subscription_token,
     validate_new_user_credentials,
 )
 from ui.time_display import format_beijing_time
@@ -562,8 +563,7 @@ def get_dustinwin_ruleset(name: str):
 @app.get("/ruleset/user/{token}/{user_id}/{filename}")
 def get_user_ruleset(token: str, user_id: int, filename: str):
     """Serve one private immutable ruleset version through the active token."""
-    config = get_config_by_token(token)
-    if not config or int(config.get("user_id") or 0) != int(user_id):
+    if not user_has_subscription_token(user_id, token):
         raise HTTPException(status_code=404, detail="规则集不存在")
     parsed = _parse_versioned_ruleset_filename(filename)
     if not parsed:
@@ -608,7 +608,8 @@ def _subscription_cache_key(config: dict, final_yaml: str) -> tuple:
     return (
         str(config.get("token") or ""),
         int(config.get("user_id") or 0),
-        str(config.get("selected_rule_type") or ""),
+        str(config.get("published_rule_type") or ""),
+        get_public_base_url(),
         hashlib.sha256(final_yaml.encode("utf-8")).hexdigest(),
     )
 
@@ -656,51 +657,37 @@ def _build_subscription_response(token: str, include_body: bool = True) -> Respo
 
     cache_key = _subscription_cache_key(config, final_yaml)
     cached = _subscription_cache_get(cache_key)
-    if cached is not None:
-        body_yaml, proxy_count, group_count = cached
-        return Response(
-            content=body_yaml if include_body else "",
-            media_type="application/x-yaml; charset=utf-8",
-            headers=build_subscription_headers(proxy_count, group_count, config.get("username")),
+    if cached is None:
+        loaded_config = _load_subscription_yaml(final_yaml)
+        changed = _materialize_private_urls_in_loaded_config(config, loaded_config)
+        proxies = loaded_config.get("proxies") or []
+        if isinstance(proxies, list) and all(isinstance(proxy, dict) for proxy in proxies):
+            normalized = normalize_proxies_for_mihomo(proxies)
+            if normalized != proxies:
+                loaded_config["proxies"] = normalized
+                changed = True
+
+        # 已从发布正文安全加载，无需为每次冷启动再转成 YAML 并解析一遍。
+        errors, _warnings = validate_config_structure(
+            loaded_config,
+            allow_no_match=is_no_base_rule_type(config.get("published_rule_type")),
         )
-
-    loaded_config = _load_subscription_yaml(final_yaml)
-
-    materialized_urls = _materialize_private_urls_in_loaded_config(config, loaded_config)
-
-    proxies = loaded_config.get("proxies") or []
-    needs_rebuild = materialized_urls
-    if isinstance(proxies, list):
-        loaded_config["proxies"] = normalize_proxies_for_mihomo(
-            [proxy for proxy in proxies if isinstance(proxy, dict)]
-        )
-        needs_rebuild = True
-
-    errors, _warnings = validate_config(
-        loaded_config,
-        allow_no_match=is_no_base_rule_type(config.get("selected_rule_type")),
-    )
-    if errors:
-        LOGGER.warning("订阅配置未通过可用性检查（user_id=%s）: %s", config.get("user_id"), _safe_error_text("; ".join(errors)))
-        raise HTTPException(status_code=409, detail="该用户保存的配置未通过可用性检查，请在管理界面重新校验并发布")
-
-    proxy_count = len(loaded_config.get("proxies") or [])
-    group_count = len(loaded_config.get("proxy-groups") or [])
+        if errors:
+            LOGGER.warning("订阅配置未通过可用性检查（user_id=%s）: %s", config.get("user_id"), _safe_error_text("; ".join(errors)))
+            raise HTTPException(status_code=409, detail="该用户保存的配置未通过可用性检查，请在管理界面重新校验并发布")
+        if changed:
+            final_yaml = build_yaml(loaded_config)
+        cached = (final_yaml, len(proxies), len(loaded_config.get("proxy-groups") or []))
+        _subscription_cache_put(cache_key, cached)
+    body_yaml, proxy_count, group_count = cached
+    headers = build_subscription_headers(proxy_count, group_count, config.get("username"))
     if not include_body:
-        # HEAD 只需要状态码与元信息头（节点/策略组计数），跳过 YAML 序列化。
-        return Response(
-            content="",
-            media_type="application/x-yaml; charset=utf-8",
-            headers=build_subscription_headers(proxy_count, group_count, config.get("username")),
-        )
-
-    if needs_rebuild:
-        final_yaml = build_yaml(loaded_config)
-    _subscription_cache_put(cache_key, (final_yaml, proxy_count, group_count))
+        # HEAD 不发正文，但 Content-Length 必须与同一份 GET 的 UTF-8 字节数一致。
+        headers["Content-Length"] = str(len(body_yaml.encode("utf-8")))
     return Response(
-        content=final_yaml,
+        content=body_yaml if include_body else b"",
         media_type="application/x-yaml; charset=utf-8",
-        headers=build_subscription_headers(proxy_count, group_count, config.get("username")),
+        headers=headers,
     )
 
 

@@ -592,6 +592,16 @@ class SubscriptionResponseTest(HardeningTestBase):
         self.assertEqual("1", head.headers.get("x-clash-proxy-count"))
         self.assertEqual("1", head.headers.get("x-clash-proxy-group-count"))
         build_yaml.assert_not_called()
+        body = self.client.get(f"/sub/{token}").content
+        self.assertEqual(len(body), int(head.headers["content-length"]))
+        cached = self.client.head(f"/sub/{token}/config.yaml")
+        self.assertEqual(b"", cached.content)
+        self.assertEqual(len(body), int(cached.headers["content-length"]))
+
+    def test_draft_cannot_disable_published_match_validation(self):
+        token = self._set_yaml(VALID_SUBSCRIPTION_YAML.replace("MATCH,Proxy", "DOMAIN,a.test,Proxy"))
+        storage.save_user_draft(self.user_id, [], {}, [], {}, "none")
+        self.assertEqual(409, self.client.get(f"/sub/{token}").status_code)
 
     def test_cache_invalidates_on_republish_and_token_reset(self):
         token = self._set_yaml(VALID_SUBSCRIPTION_YAML)

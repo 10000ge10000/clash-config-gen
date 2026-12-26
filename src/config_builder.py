@@ -691,6 +691,21 @@ def validate_config(
     config: dict[str, Any],
     *,
     allow_no_match: bool = False,
+    yaml_text: str | None = None,
+) -> tuple[list[str], list[str]]:
+    """对生成结果做结构检查和 YAML 回读，优先校验将要发布的同一份文本。"""
+    errors, warnings = validate_config_structure(config, allow_no_match=allow_no_match)
+    try:
+        yaml.safe_load(build_yaml(config) if yaml_text is None else yaml_text)
+    except Exception as exc:
+        errors.append(f"YAML 反解析失败: {exc}")
+    return errors, warnings
+
+
+def validate_config_structure(
+    config: dict[str, Any],
+    *,
+    allow_no_match: bool = False,
 ) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -754,11 +769,6 @@ def validate_config(
     dns_config = config.get("dns") or {}
     if dns_config.get("respect-rules") and not dns_config.get("proxy-server-nameserver"):
         errors.append("dns.respect-rules 已启用，但 dns.proxy-server-nameserver 为空")
-
-    try:
-        yaml.safe_load(build_yaml(config))
-    except Exception as exc:
-        errors.append(f"YAML 反解析失败: {exc}")
 
     return errors, warnings
 
