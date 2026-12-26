@@ -509,7 +509,7 @@ html.dark .node-banner { --bc: 145,155,255; --ink: #a5b4fc; }
   content-visibility: auto; contain-intrinsic-size: auto 100px;
   padding: 16px; border-radius: 14px;
   background: var(--card); border: 1px solid var(--border);
-  transition: transform .35s var(--ease-out), border-color .35s, box-shadow .35s;
+  transition: border-color .35s, box-shadow .35s;
   position: relative; overflow: hidden;
 }
 .node-card::before {
@@ -517,7 +517,7 @@ html.dark .node-banner { --bc: 145,155,255; --ink: #a5b4fc; }
   background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), rgba(34,211,238,.09), transparent 45%);
   opacity: 0; transition: opacity .35s; pointer-events: none;
 }
-.node-card:hover { transform: translateY(-5px); border-color: rgba(34,211,238,.3); box-shadow: var(--shadow-card); }
+.node-card:hover { border-color: rgba(34,211,238,.3); box-shadow: var(--shadow-card); }
 .node-card.dragging { opacity: .45; border-style: dashed; }
 .node-card.drop-target { border-color: rgba(34,211,238,.75); box-shadow: 0 0 0 2px rgba(34,211,238,.25); }
 .node-card.editing { border-color: rgba(34,211,238,.6); border-style: dashed; }

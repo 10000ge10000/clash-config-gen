@@ -1890,6 +1890,12 @@ proxies:
   // Reality 字段和 XHTTP 字段都要出现，保存后节点不丢内容；无 flow 的节点也一样
   await page.locator('#step-tab-2').click();
   const card = page.locator('#nodeGrid .node-card').filter({ hasText: 'OneKeyE2E-vless-xhttp' }).first();
+  // 鼠标停在卡片下边缘时，悬停效果不能移走卡片并反复触发进出。
+  await card.scrollIntoViewIfNeeded();
+  await card.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))));
+  const bounds = await card.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height - 2);
+  await expect(card).toHaveCSS('transform', 'none');
   await card.getByRole('button', { name: '编辑' }).click();
   const form = page.locator('#nodeFormPanel');
   await expect(form).toBeVisible();
