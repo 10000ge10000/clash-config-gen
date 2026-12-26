@@ -10,6 +10,12 @@
 </head>
 
 <body>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="bannerLinks" viewBox="0 0 360 80">
+      <path d="M0 40h85c28 0 29-22 56-22h72c29 0 31 22 60 22h87M47 40h97c24 0 25 22 50 22h55c25 0 26-22 51-22"/>
+      <g fill="var(--bg)" stroke-width="1.5"><circle cx="85" cy="40" r="3"/><circle cx="168" cy="18" r="4"/><circle cx="217" cy="62" r="3.5"/><circle cx="300" cy="40" r="4"/></g>
+    </symbol>
+  </svg>
   <div class="bg-layer">
     <div class="bg-grid"></div>
     <div class="glow-orb orb-1"></div>
@@ -75,7 +81,20 @@
   <div class="layout no-sidebar" id="layout">
     <main class="main-col">
       <section class="step-section active" id="step1" role="tabpanel" aria-labelledby="step-tab-1" tabindex="0">
-        <div class="step-banner" style="--bc:34,211,238"><div class="sb-ico">↓</div><div class="sb-body"><div class="sb-eyebrow">Step 01 · Import</div><h2 class="sb-title">导入节点</h2><p class="sb-desc">YAML、订阅链接和多行分享链接统一进入后端解析管线。</p></div><div class="sb-num">01</div></div>
+        <div class="step-banner import-banner">
+          <div class="sb-ico" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v12m-5-5 5 5 5-5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>
+            </svg>
+          </div>
+          <div class="sb-body">
+            <div class="sb-eyebrow">Step 01 · Import</div>
+            <h2 class="sb-title">导入节点</h2>
+            <p class="sb-desc">粘贴 YAML、订阅地址或分享链接，<span>批量导入节点到草稿。</span></p>
+          </div>
+          <svg class="sb-links" viewBox="0 0 360 80" fill="none" stroke="currentColor" aria-hidden="true"><use href="#bannerLinks"/></svg>
+          <div class="sb-num" aria-hidden="true">01</div>
+        </div>
         <div class="panel stagger">
           <div class="panel-head"><div class="panel-title">智能导入</div><span class="panel-hint">内容只在提交时发送</span></div>
           <div class="method-cards" role="tablist" aria-label="导入方式">
@@ -112,10 +131,7 @@
             </div>
             <p class="sb-desc">添加或编辑节点，检测连通性，<span>设置 VPS 回落顺序和客户端显示顺序。</span></p>
           </div>
-          <svg class="node-links" viewBox="0 0 360 80" fill="none" stroke="currentColor" aria-hidden="true">
-            <path d="M0 40h85c28 0 29-22 56-22h72c29 0 31 22 60 22h87M47 40h97c24 0 25 22 50 22h55c25 0 26-22 51-22"/>
-            <g fill="var(--bg)" stroke-width="1.5"><circle cx="85" cy="40" r="3"/><circle cx="168" cy="18" r="4"/><circle cx="217" cy="62" r="3.5"/><circle cx="300" cy="40" r="4"/></g>
-          </svg>
+          <svg class="sb-links" viewBox="0 0 360 80" fill="none" stroke="currentColor" aria-hidden="true"><use href="#bannerLinks"/></svg>
           <div class="sb-num" aria-hidden="true">02</div>
         </div>
         <div class="panel node-workspace">
@@ -170,7 +186,20 @@
       </section>
 
       <section class="step-section" id="step3" role="tabpanel" aria-labelledby="step-tab-3" tabindex="0">
-        <div class="step-banner" style="--bc:167,139,250"><div class="sb-ico">≋</div><div class="sb-body"><div class="sb-eyebrow">Step 03 · Rules & Global</div><h2 class="sb-title">规则与全局设置</h2><p class="sb-desc">分流规则按列表顺序匹配，全局设置决定配置的其余内容。</p></div><div class="sb-num">03</div></div>
+        <div class="step-banner rules-banner">
+          <div class="sb-ico" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11M12 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0m5 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0m-7 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/>
+            </svg>
+          </div>
+          <div class="sb-body">
+            <div class="sb-eyebrow">Step 03 · Rules &amp; Global</div>
+            <h2 class="sb-title">规则与全局设置</h2>
+            <p class="sb-desc">设置分流规则和匹配顺序，<span>管理规则集、DNS 与全局选项。</span></p>
+          </div>
+          <svg class="sb-links" viewBox="0 0 360 80" fill="none" stroke="currentColor" aria-hidden="true"><use href="#bannerLinks"/></svg>
+          <div class="sb-num" aria-hidden="true">03</div>
+        </div>
         <div class="panel">
           <div class="panel-head"><div class="panel-title">分流规则</div><span class="panel-hint" id="ruleSourceStatus">等待后端配置</span></div>
           <div class="field"><label for="ruleSource">基础规则源</label><select id="ruleSource" aria-label="规则源"></select></div>
@@ -214,7 +243,20 @@
       </section>
 
       <section class="step-section" id="step4" role="tabpanel" aria-labelledby="step-tab-4" tabindex="0">
-        <div class="step-banner" style="--bc:52,211,153"><div class="sb-ico">✓</div><div class="sb-body"><div class="sb-eyebrow">Step 04 · Validate & Publish</div><h2 class="sb-title">校验与发布</h2><p class="sb-desc">校验和发布是两个独立动作；只有当前草稿通过服务端校验且之后未再修改时，发布按钮才会启用。</p></div><div class="sb-num">04</div></div>
+        <div class="step-banner publish-banner">
+          <div class="sb-ico" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3 4 6v5c0 5 3 8 8 11 5-3 8-6 8-11V6l-8-3ZM8.5 12l2.5 2.5 5-5"/>
+            </svg>
+          </div>
+          <div class="sb-body">
+            <div class="sb-eyebrow">Step 04 · Validate &amp; Publish</div>
+            <h2 class="sb-title">校验与发布</h2>
+            <p class="sb-desc">校验当前草稿，预览配置并发布订阅。<span>修改草稿后需重新校验。</span></p>
+          </div>
+          <svg class="sb-links" viewBox="0 0 360 80" fill="none" stroke="currentColor" aria-hidden="true"><use href="#bannerLinks"/></svg>
+          <div class="sb-num" aria-hidden="true">04</div>
+        </div>
         <div class="panel">
           <div class="generate-hero"><h3>校验并发布</h3><p>先校验当前草稿，通过后即可发布。服务端返回检查项、提示、统计、mihomo 内核校验结果、完整 YAML 与发布差异。</p><div class="hero-actions"><button class="btn btn-primary btn-lg" id="validateBtn" type="button">校验草稿</button><button class="btn btn-primary btn-lg" id="publishBtn" type="button" disabled>发布当前草稿</button></div><div class="status-note" id="validationStatus">尚未校验</div><div class="status-note" id="publishGuard">发布需要先校验当前未修改草稿。</div><pre id="publishDiff" class="publish-diff"></pre></div>
           <div class="check-results show" id="checkResults"><div class="check-empty">尚未校验，点击“校验草稿”开始</div></div>

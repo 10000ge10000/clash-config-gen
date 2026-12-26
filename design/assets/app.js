@@ -3637,6 +3637,13 @@
     }
     var head = document.createElement("div");
     head.className = "vps-card-head";
+    if (!combined && plan.members[groupName]) {
+      var grip = makeButton("", "vps-card-grip", null);
+      grip.title = "拖动调整 VPS 组顺序，或按方向键移动";
+      grip.setAttribute("aria-label", "调整 " + groupName + " 的顺序");
+      grip.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown");
+      head.appendChild(grip);
+    }
     head.appendChild(healthGroupDot(groupName, combined ? plan.members[groupName] || [] : members));
     var nameInput = document.createElement("input");
     nameInput.className = "vps-name-input";
@@ -3724,9 +3731,10 @@
     if (!root) return;
     var view = dualProtocolView();
     var nodes = proxyByName();
-    var nodeNames = Object.keys(nodes);
+    var nodeNames = (state.config.proxies || []).map(function (node) { return String(node.name); });
     var plan = vpsPlan(view.groups, nodes);
     // 重绘会移除正在拖动的元素，dragend 不再冒泡到面板：在这里复位拖动状态。
+    clearCardDrag();
     vpsDrag = null;
     root.hidden = state.loading || !nodeNames.length;
     clearElement(root);
@@ -3760,7 +3768,7 @@
     appendText(head, "VPS 回落组", "vps-title");
     appendText(head, view.enabled ? "已开启" : "未开启", view.enabled ? "vps-status ok" : "vps-status off");
     appendText(head, view.enabled
-      ? "同一台 VPS 的多个协议合成一组，主用不可用时自动切到备用。"
+      ? "拖动卡片左上角调整组顺序，拖动组内节点调整主备。"
       : "开启后可把同一台 VPS 的 UDP / TCP 节点合成自动回落组", "panel-hint");
     var tools = document.createElement("span");
     tools.className = "vps-tools";
@@ -4016,6 +4024,60 @@
     });
   }
 
+  // 只交换当前显示的 VPS 卡片对应的位置。单节点、组合和搜索未命中项都留在原位。
+  function reorderVpsCards(from, to) {
+    var names = Array.from(document.querySelectorAll(".vps-list .vps-card:not([hidden]) .vps-card-grip"),
+      function (grip) { return grip.closest(".vps-card").dataset.card; });
+    var index = names.indexOf(from);
+    if (index < 0) return;
+    var target = typeof to === "number" ? names[index + to] : to;
+    if (!moveInList(names, from, target)) return;
+    var items = sortItems(true);
+    var slots = items.filter(function (item) { return item.kind === "vps" && !item.combined && names.includes(item.name); });
+    if (slots.length !== names.length || slots.some(sortItemLocked)) return;
+    var byName = new Map(slots.map(function (item) { return [item.name, item]; }));
+    var cursor = 0;
+    var ordered = items.map(function (item) {
+      return item.kind === "vps" && byName.has(item.name) ? byName.get(names[cursor++]) : item;
+    });
+    if (!applySortOrder(ordered, true)) return;
+    var grip = document.querySelector('.vps-list [data-card="' + cssEscape(from) + '"] .vps-card-grip');
+    if (grip) grip.focus({ preventScroll: true });
+  }
+
+  var cardDrag = null;
+  function clearCardDrag() {
+    if (!cardDrag) return;
+    var drag = cardDrag;
+    cardDrag = null;
+    cancelAnimationFrame(drag.frame);
+    drag.card.classList.remove("card-dragging");
+    if (drag.target) drag.target.classList.remove("card-drop");
+    if (drag.preview) drag.preview.remove();
+    if (drag.grip.hasPointerCapture(drag.id)) drag.grip.releasePointerCapture(drag.id);
+  }
+
+  function updateCardDrag() {
+    var drag = cardDrag;
+    if (!drag || !drag.preview) return;
+    var hit = document.elementFromPoint(drag.x, drag.y);
+    var card = hit && hit.closest(".vps-list .vps-card");
+    if (card === drag.card || (card && !card.querySelector(".vps-card-grip"))) card = null;
+    if (card !== drag.target) {
+      if (drag.target) drag.target.classList.remove("card-drop");
+      drag.target = card;
+      if (card) card.classList.add("card-drop");
+    }
+    drag.preview.style.transform = "translate(" + (drag.x + 10) + "px," + (drag.y + 12) + "px)";
+    cancelAnimationFrame(drag.frame);
+    var dy = drag.y < 95 ? -10 : drag.y > window.innerHeight - 72 ? 10 : 0;
+    if (dy) drag.frame = requestAnimationFrame(function () {
+      var before = window.scrollY;
+      window.scrollBy(0, dy);
+      if (before !== window.scrollY) updateCardDrag();
+    });
+  }
+
   function bindVpsPanel() {
     var panel = $("vpsPanel");
     if (!panel) return;
@@ -4047,7 +4109,43 @@
         });
       }
     });
+    panel.addEventListener("pointerdown", function (event) {
+      var grip = event.target.closest(".vps-card-grip");
+      if (!grip || !event.isPrimary || event.button !== 0) return;
+      clearCardDrag();
+      grip.setPointerCapture(event.pointerId);
+      cardDrag = { id: event.pointerId, grip: grip, card: grip.closest(".vps-card"), x: event.clientX, y: event.clientY };
+    });
+    panel.addEventListener("pointermove", function (event) {
+      var drag = cardDrag;
+      if (!drag || event.pointerId !== drag.id) return;
+      if (!drag.preview) {
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+        drag.card.classList.add("card-dragging");
+        drag.preview = appendText(document.body, drag.card.dataset.card, "vps-drag-preview");
+        drag.preview.setAttribute("aria-hidden", "true");
+      }
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      updateCardDrag();
+    });
+    panel.addEventListener("pointerup", function (event) {
+      var drag = cardDrag;
+      if (!drag || event.pointerId !== drag.id) return;
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      updateCardDrag();
+      clearCardDrag();
+      if (drag.target) reorderVpsCards(drag.card.dataset.card, drag.target.dataset.card);
+    });
+    panel.addEventListener("lostpointercapture", clearCardDrag);
+    window.addEventListener("blur", clearCardDrag);
     panel.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") clearCardDrag();
+      if (event.target.classList.contains("vps-card-grip") && /^Arrow(Left|Right|Up|Down)$/.test(event.key)) {
+        event.preventDefault();
+        reorderVpsCards(event.target.closest(".vps-card").dataset.card, /Left|Up/.test(event.key) ? -1 : 1);
+      }
       if (event.key === "Enter" && event.target.dataset.vpsName !== undefined) event.target.blur();
     });
     // 成员行拖动只调整同组内的主备顺序。客户端入口独立排序。
@@ -4337,7 +4435,7 @@
     if (focus) focus.focus({ preventScroll: true });
   }
 
-  function applySortOrder(items) {
+  function applySortOrder(items, includeHidden) {
     var list = state.config.proxies;
     if (!Array.isArray(list) || !items.length) return false;
     var groupOf = items[0].groupOf || {};
@@ -4345,7 +4443,7 @@
     var hidden = new Set((state.config.global_config || {}).client_hidden || []);
     var cursor = 0;
     var movedCombo = false;
-    var ordered = sortItems(true).map(function (item) { return hidden.has(item.key) ? item : items[cursor++]; });
+    var ordered = includeHidden ? items : sortItems(true).map(function (item) { return hidden.has(item.key) ? item : items[cursor++]; });
     ordered.forEach(function (item, index) {
       if (!item.combined) return;
       var group = findVpsGroup(state.config.global_config.dual_protocol_groups, item.name);
@@ -4372,7 +4470,7 @@
     list.length = 0;
     Array.prototype.push.apply(list, next);
     if (!markDirty()) return false;
-    renderNodes();
+    refreshVpsViews();
     return true;
   }
 

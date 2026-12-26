@@ -2493,6 +2493,21 @@ test('V2 VPS 回落组卡片：开关、合并建议、改名、主备、排序�
   await expect(sortPanel).toBeVisible();
   expect(await sortNames()).toEqual(['香港', 'Solo', 'VpsB']);
   await expect(sortPanel.locator('.sort-tag')).toHaveText(['VPS', '单', 'VPS']);
+  // 从卡片手柄拖动时，单节点留在原位置，组内主备不变，刷新后仍然有效。
+  const leaf = name => panel.locator(`.vps-list [data-card="${name}"]`);
+  const beforeDrag = (await gc()).dual_protocol_groups;
+  await leaf('VpsB').locator('.vps-card-grip').dragTo(leaf('香港'));
+  await waitForSaved(page);
+  expect(await sortNames()).toEqual(['VpsB', 'Solo', '香港']);
+  expect((await gc()).dual_protocol_groups).toEqual(beforeDrag);
+  await page.reload();
+  await page.locator('#step-tab-2').click();
+  await expect(cards.first()).toHaveAttribute('data-card', 'VpsB');
+  expect(await sortNames()).toEqual(['VpsB', 'Solo', '香港']);
+  await leaf('VpsB').locator('.vps-card-grip').press('ArrowRight');
+  await waitForSaved(page);
+  expect(await sortNames()).toEqual(['香港', 'Solo', 'VpsB']);
+  expect((await gc()).dual_protocol_groups).toEqual(beforeDrag);
   // 拖动：把 VpsB 拖到最前面，组内成员一起挪动且保持主备顺序。
   await sortPanel.locator('.sort-item', { hasText: 'VpsB' }).dragTo(sortPanel.locator('.sort-item', { hasText: '香港' }), { targetPosition: { x: 40, y: 4 } });
   await waitForSaved(page);
@@ -2646,6 +2661,28 @@ test('V2 手动组合三台 VPS，保存、改名、调整回落顺序和拆分'
   await expect(panel.locator('.vps-leaf-panel .vps-card')).toHaveCount(4);
   await expect(panel.locator('.vps-combo-panel .vps-card')).toHaveCount(1);
   await expect(page.locator('#nodeSummary')).toContainText('4 个 VPS 组 · 1 个组合');
+  const dragCard = (from, to) => panel.locator(`[data-card="${from}"] .vps-card-grip`).dragTo(panel.locator(`[data-card="${to}"]`));
+  await dragCard('ALI3', 'ALI1');
+  await expect(sort).toHaveText(['ALI', 'ALI3', 'ALI1', 'ALI2', 'Solo', 'Hw']);
+  await expect(combo.locator('.vps-member-name')).toHaveText(['ALI1', 'ALI2', 'ALI3']);
+  // 在窄屏使用触摸手势恢复原顺序。
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 1200 });
+  const touch = await page.context().newCDPSession(page);
+  const grip = name => panel.locator(`[data-card="${name}"] .vps-card-grip`);
+  await grip('ALI1').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const point = async name => {
+    const { x, y, width, height } = await grip(name).boundingBox();
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  const start = await point('ALI3');
+  const end = await point('ALI2');
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await touch.detach();
+  await page.setViewportSize(viewport);
+  await expect(sort).toHaveText(['ALI', 'ALI1', 'ALI2', 'ALI3', 'Solo', 'Hw']);
   await page.getByLabel('把 ALI 下移一位').click();
   await waitForSaved(page);
   await expect(sort).toHaveText(['ALI1', 'ALI', 'ALI2', 'ALI3', 'Solo', 'Hw']);
@@ -2827,4 +2864,31 @@ test('V2 节点弹窗：协议切换、独立输入、取消、焦点和窄屏�
   await expect(page.locator('#nodeGrid .node-card:visible', { hasText: 'Modal-Test' })).toHaveCount(1);
   expect(await state(page, () => window.v2State.config.proxies.find(p => p.name === 'Modal-Test')?.type)).toBe('trojan');
   tracker.assertClean();
+});
+
+test('V2 四步横幅：图标、编号、功能说明和窄屏布局', async ({ page }) => {
+  await page.goto(baseURL);
+  await signInViaForm(page, adminUsername, adminPassword);
+  const titles = ['导入节点', '节点管理', '规则与全局设置', '校验与发布'];
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [index, title] of titles.entries()) {
+      const step = index + 1;
+      await page.locator('#step-tab-' + step).click();
+      const banner = page.locator('#step' + step + ' .step-banner');
+      await expect(banner.getByRole('heading', { name: title })).toBeVisible();
+      await expect(banner.locator('.sb-desc')).toBeVisible();
+      await expect(banner.locator('.sb-ico svg')).toBeVisible();
+      await expect(banner.locator('.sb-num')).toHaveText('0' + step);
+      expect(await banner.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (width > 720) {
+        expect((await banner.boundingBox()).height).toBeLessThanOrEqual(100);
+        await expect(banner.locator('.sb-links')).toBeVisible();
+      } else {
+        await expect(banner.locator('.sb-links')).toBeHidden();
+        await expect(banner.locator('.sb-num')).toBeHidden();
+      }
+      await banner.screenshot({path: test.info().outputPath(`step-${step}-${width}.png`), animations: 'disabled'});
+    }
+  }
 });
