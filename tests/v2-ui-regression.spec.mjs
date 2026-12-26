@@ -1259,6 +1259,8 @@ test('V2 会话与可访问性回归：375px 视口、节点表单竞态、退�
   await noHorizontalScroll();
 
   await loginAs(adminUsername, adminPassword);
+  await expect(page.locator('#footerNodeCount')).toBeVisible();
+  await expect(page.locator('#footerRuleCount')).toBeVisible();
   for (const tabId of ['#step-tab-1', '#step-tab-2', '#step-tab-3', '#step-tab-4']) {
     const tab = page.locator(tabId);
     // ≤1180px 时导航只显示数字，必须有可读的 aria-label。

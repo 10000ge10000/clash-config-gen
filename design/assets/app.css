@@ -1074,7 +1074,7 @@ html.dark .b-trojan { background: rgba(244,114,182,.12); color: #f472b6; border-
   .node-search { flex:1; max-width:none; min-width:0; }
   .node-actions { opacity:1; }
   .statusbar { gap:10px; padding:0 10px; overflow-x:auto; }
-  .statusbar .sb-item:nth-child(n+2):nth-child(-n+4) { display:none; }
+  .statusbar #runtimeMihomo { display:none; }
   .toast-wrap { left:10px; right:10px; top:72px; }
   .toast { max-width:none; }
 }
